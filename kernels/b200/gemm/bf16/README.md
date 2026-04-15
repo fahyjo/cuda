@@ -1,3 +1,4 @@
+With synchronization error
 ```
 Allocated device memory
 Initialized matrices on device
@@ -38,6 +39,11 @@ err max:         183.5
 ```
 
 Fixed the err:
+- warp specialization
+- pipelining
+- 128 byte swizzling
+- persistent kernel
+- 2 SM MMA
 ```
 Allocated device memory
 Initialized matrices on device
@@ -71,6 +77,46 @@ Initialized matrices on device
 Computed reference GEMM on device
 Average Runtime: 919.613 us
 Average Throughput: 1195.62 TFLOPs
+abs mean:      24.0709
+abs max:           177
+err mean:  0.000198376
+err max:             1
+```
+
+- increased pipeline length to 7
+```
+Allocated device memory
+Initialized matrices on device
+Computed reference GEMM on device
+Average Runtime: 10.6611 us
+Average Throughput: 201.431 TFLOPs
+abs mean:      8.51275
+abs max:         51.25
+err mean:  6.98159e-06
+err max:         0.125
+Allocated device memory
+Initialized matrices on device
+Computed reference GEMM on device
+Average Runtime: 15.8611 us
+Average Throughput: 1083.14 TFLOPs
+abs mean:      12.0369
+abs max:          76.5
+err mean:  2.20056e-05
+err max:          0.25
+Allocated device memory
+Initialized matrices on device
+Computed reference GEMM on device
+Average Runtime: 95.9171 us
+Average Throughput: 1432.89 TFLOPs
+abs mean:      17.0146
+abs max:           119
+err mean:  6.52717e-05
+err max:           0.5
+Allocated device memory
+Initialized matrices on device
+Computed reference GEMM on device
+Average Runtime: 859.268 us
+Average Throughput: 1279.59 TFLOPs
 abs mean:      24.0709
 abs max:           177
 err mean:  0.000198376

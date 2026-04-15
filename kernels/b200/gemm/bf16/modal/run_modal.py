@@ -6,7 +6,7 @@ import sys
 image = (
   modal.Image.from_registry("nvidia/cuda:13.0.2-cudnn-devel-ubuntu24.04", add_python="3.12")
   .entrypoint([])
-  .add_local_file("../kernel.cu", "/root/kernel.cu")
+  .add_local_file("kernel.cu", "/root/kernel.cu")
 )
 app = modal.App("b200-gemm-bf16", image=image)
 

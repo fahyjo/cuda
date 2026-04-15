@@ -1,5 +1,5 @@
 SRC := kernel.cu
-OUT := out/kernel.out
+OUT := out/out
 
 NVCC := nvcc
 NVCCFLAGS += -O3 --use_fast_math
