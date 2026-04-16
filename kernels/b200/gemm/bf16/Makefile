@@ -1,3 +1,5 @@
+.PHONY: modal clean bin ptx sass
+
 SRC := kernel.cu
 OUT := out/out
 

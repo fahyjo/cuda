@@ -35,7 +35,7 @@ def run():
     print(e.stderr)
     sys.exit(1)
   
-  print("Compilation Successful. Running Benchmark ...\n")
+  print("Compilation Successful.\nRunning Benchmark ...\n")
   print("-" * 40)
 
   try:

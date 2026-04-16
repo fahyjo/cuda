@@ -78,7 +78,11 @@ struct config {
   // store pipeline buffer size
   static constexpr int STORE_PIPE_BUFFER_SIZE = _BM * _TMA_K * sizeof(nv_bfloat16);
 
-  static constexpr int SMEM_SIZE = LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE + STORE_PIPE_DEPTH * STORE_PIPE_BUFFER_SIZE;
+  // num store warpgroups
+  static constexpr int STORE_WARPGROUPS = 2;
+
+  // cta smem size
+  static constexpr int SMEM_SIZE = LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE + STORE_WARPGROUPS * STORE_PIPE_DEPTH * STORE_PIPE_BUFFER_SIZE;
 };
 
 struct globals {
@@ -222,6 +226,18 @@ __global__ void kernel(const __grid_constant__ globals g) {
     return {task_id_m, local_n};
   };
 
+  if (warpgroup_id == 2) {
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(56));
+  }
+  
+  // cluster sync
+  asm volatile("barrier.cluster.arrive.release.aligned;\n");
+  asm volatile("barrier.cluster.wait.acquire.aligned;\n");
+
+  if (warpgroup_id != 2) {
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
+  }
+
   // instruction descriptor
   const uint32_t i_desc = (1U << 4U)
                         | (1U << 7U)
@@ -240,7 +256,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
   if (warpgroup_id == 2) {
     // relinquish registers
-    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(56));
+    //asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(56));
 
     if (warp_id == 8 && elect_thread()) {
       int buf_idx = 0;
@@ -374,7 +390,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   } else {
     // request registers
-    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
+    //asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
 
     int compute_phase = 0;
     const int store_warp_id = warp_id % 4;
@@ -421,9 +437,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       : "r"(addr));
           asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
-          for (int i = 0; i < 16; i ++) {
+          for (int i = 0; i < 32; i ++) {
             nv_bfloat162 packed = __float22bfloat162_rn({tmp[i * 2], tmp[i * 2 + 1]});
-            memcpy(&reg[(m * 32) + (n * 16) + i], &packed, sizeof(uint32_t));
+            memcpy(&reg[(m * 64) + (n * 32) + i], &packed, sizeof(uint32_t));
           }
         }
       }
@@ -744,6 +760,7 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
 
     CUtensorMap c_tmap;
     init_2d_tensor_map<CONFIG>(&c_tmap, c_ptrs[i], M, N, CONFIG::BM);
+    c_tmaps.push_back(c_tmap);
   }
 
   std::vector<globals> g;
@@ -762,6 +779,8 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
   // number of iterations
   int warmup_iters = 500;
   int benchmark_iters = 100;
+
+  std::cout << "Benchmark Start" << std::endl;
 
   // cuda events
   cudaEvent_t start, stop;
@@ -786,6 +805,8 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
 
   CHECK_CUDA(cudaEventRecord(stop));
   CHECK_CUDA(cudaDeviceSynchronize());
+
+  std::cout << "Benchmark Complete" << std::endl;
 
   // calculate runtime and throughput
   float milliseconds;
@@ -812,11 +833,11 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
 
 __host__ int main() {
   // BM, BN, BK, TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH
-  benchmark<config<128, 256, 64, 64, 16, 5, 2, 2>>(1024, 1024, 1024);
-  benchmark<config<128, 256, 64, 64, 16, 5, 2, 2>>(2048, 2048, 2048);
-  benchmark<config<128, 256, 64, 64, 16, 5, 2, 2>>(4096, 4096, 4096);
-  benchmark<config<128, 256, 64, 64, 16, 5, 2, 2>>(8192, 8192, 8192);
-  benchmark<config<128, 256, 64, 64, 16, 5, 2, 2>>(16384, 16384, 16384);
+  benchmark<config<128, 256, 64, 64, 16, 5, 2, 1>>(1024, 1024, 1024);
+  benchmark<config<128, 256, 64, 64, 16, 5, 2, 1>>(2048, 2048, 2048);
+  benchmark<config<128, 256, 64, 64, 16, 5, 2, 1>>(4096, 4096, 4096);
+  benchmark<config<128, 256, 64, 64, 16, 5, 2, 1>>(8192, 8192, 8192);
+  benchmark<config<128, 256, 64, 64, 16, 5, 2, 1>>(16384, 16384, 16384);
   
   return 0;
 }
