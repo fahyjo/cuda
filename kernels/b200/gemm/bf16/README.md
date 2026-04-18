@@ -122,3 +122,37 @@ abs max:           177
 err mean:  0.000198376
 err max:             1
 ```
+
+Allocated device memory
+Initialized matrices on device
+Computed reference GEMM on device
+Benchmark Start
+Benchmark Complete
+Average Runtime: 90.4211 us
+Average Throughput: 1519.99 TFLOPs
+abs mean:      17.0146
+abs max:           119
+err mean:  6.52717e-05
+err max:           0.5
+Allocated device memory
+Initialized matrices on device
+Computed reference GEMM on device
+Benchmark Start
+Benchmark Complete
+Average Runtime: 736.658 us
+Average Throughput: 1492.57 TFLOPs
+abs mean:      24.0709
+abs max:           177
+err mean:  0.000198376
+err max:             1
+Allocated device memory
+Initialized matrices on device
+Computed reference GEMM on device
+Benchmark Start
+Benchmark Complete
+Average Runtime: 6050.61 us
+Average Throughput: 1453.75 TFLOPs
+abs mean:      34.0431
+abs max:           248
+err mean:   0.00059308
+err max:             1

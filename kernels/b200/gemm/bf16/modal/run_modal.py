@@ -41,6 +41,8 @@ def run():
   try:
     result = subprocess.run(["./kernel.out"], cwd="/root", check=True, capture_output=True, text=True)
     print(result.stdout)
+    if result.stderr:
+      print(result.stderr)
   except subprocess.CalledProcessError as e:
     print("Runtime Error")
     print(e.stderr)
