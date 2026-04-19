@@ -10,7 +10,7 @@ image = (
 )
 app = modal.App("b200-gemm-bf16", image=image)
 
-@app.function(gpu="B200")
+@app.function(gpu="B200", timeout=90)
 def run():
   print("Booting on B200")
 
