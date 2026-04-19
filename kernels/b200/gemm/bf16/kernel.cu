@@ -38,7 +38,7 @@ template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _TMA_K, uint32_t _MM
 struct config {
   static constexpr int WARP_SIZE = 32;
   static constexpr int WARPGROUP_SIZE = WARP_SIZE * 4;
-  static constexpr int CTA_SIZE = WARP_SIZE * 11;
+  static constexpr int CTA_SIZE = WARP_SIZE * 12;
 
   static constexpr int SWIZZLE_GRID_M = 16;
 
@@ -247,7 +247,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
   if (warpgroup_id == 2) {
     // relinquish registers
-    //asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(144));
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(144));
 
     if (warp_id == 8 && elect_thread()) {
       int buf_idx = 0;
@@ -383,7 +383,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const int store_warp_id = warp_id % 4;
 
     // request registers
-    //asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(176));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(176));
 
     int compute_phase = 0;
     for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
