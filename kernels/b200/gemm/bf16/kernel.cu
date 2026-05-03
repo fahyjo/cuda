@@ -490,9 +490,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
           asm volatile("cp.async.bulk.commit_group;\n");
         }
 
-        // all warps in warpgroup must wait for warp 0 to issue and commit tma
-        //asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
-
         // cycle through store pipe buffers
         buf_idx = (buf_idx + 1) % CONFIG::STORE_PIPE_DEPTH;
       }
@@ -832,11 +829,11 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
 
 __host__ int main() {
   // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH
-  // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(1024, 1024, 1024);
-  // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(2048, 2048, 2048);
+  benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(1024, 1024, 1024);
+  benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(2048, 2048, 2048);
   benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(4096, 4096, 4096);
-  // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(8192, 8192, 8192);
-  // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(16384, 16384, 16384);
+  benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(8192, 8192, 8192);
+  benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2>>(16384, 16384, 16384);
   
   return 0;
 }

@@ -1,4 +1,4 @@
-.PHONY: modal clean bin ptx sass docker-bin docker-ptx docker-sass
+.PHONY: modal clean bin ptx sass
 
 SRC := kernel.cu
 OUT := out/out
@@ -10,35 +10,31 @@ NVCCFLAGS += --expt-relaxed-constexpr --std=c++20
 NVCCFLAGS += -lcuda
 NVCCFLAGS += -Xptxas=--warn-on-spills -Xptxas=--verbose -Xnvlink=--verbose
 
-DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-DOCKER_RUN := docker run --rm --platform linux/amd64 -v $(PWD):/workspace -w /workspace $(DOCKER_IMAGE)
+# Detect OS and set command prefix
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+    # Mac - use Docker
+    DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(PWD):/workspace -w /workspace $(DOCKER_IMAGE)
+else
+    # Linux - run directly
+    CMD_PREFIX :=
+endif
 
 modal:
 	modal run modal/run_modal.py
 
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
-	$(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
+	$(CMD_PREFIX) $(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
 
 ptx: $(SRC)
 	@mkdir -p $(dir $(OUT))
-	$(NVCC) $(SRC) $(NVCCFLAGS) --ptx -o $(OUT).ptx
+	$(CMD_PREFIX) $(NVCC) $(SRC) $(NVCCFLAGS) --ptx -o $(OUT).ptx
 
-sass: bin
-	$(NVCC) $(SRC) $(NVCCFLAGS) -cubin -o $(OUT).cubin
-	cuobjdump --dump-sass $(OUT).cubin > $(OUT).sass
-
-docker-bin: $(SRC)
+sass: $(SRC)
 	@mkdir -p $(dir $(OUT))
-	$(DOCKER_RUN) $(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
-
-docker-ptx: $(SRC)
-	@mkdir -p $(dir $(OUT))
-	$(DOCKER_RUN) $(NVCC) $(SRC) $(NVCCFLAGS) --ptx -o $(OUT).ptx
-
-docker-sass: $(SRC)
-	@mkdir -p $(dir $(OUT))
-	$(DOCKER_RUN) bash -c "$(NVCC) $(SRC) $(NVCCFLAGS) -cubin -o $(OUT).cubin && cuobjdump --dump-sass $(OUT).cubin > $(OUT).sass"
+	$(CMD_PREFIX) bash -c "$(NVCC) $(SRC) $(NVCCFLAGS) -cubin -o $(OUT).cubin && cuobjdump --dump-sass $(OUT).cubin > $(OUT).sass"
 
 clean:
 	rm -rf out/*
