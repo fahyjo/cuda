@@ -194,3 +194,12 @@ abs mean:      34.0431
 abs max:           248
 err mean:   0.00059308
 err max:             1
+
+## Benchmarks
+
+| Matrix Size | Kernel (TFLOPS) | cuBLAS (TFLOPS) | % of cuBLAS |
+|-------------|-----------------|-----------------|-------------|
+|             |                 |                 |             |
+|             |                 |                 |             |
+|             |                 |                 |             |
+|             |                 |                 |             |
