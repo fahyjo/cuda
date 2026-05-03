@@ -10,7 +10,6 @@ NVCCFLAGS += --expt-relaxed-constexpr --std=c++20
 NVCCFLAGS += -lcuda
 NVCCFLAGS += -Xptxas=--warn-on-spills -Xptxas=--verbose -Xnvlink=--verbose
 
-# Detect OS and set command prefix
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     # Mac - use Docker

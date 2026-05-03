@@ -214,21 +214,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
   const uint32_t t_addr = tmem_addr[0];
 
-  // map task_id to task coordinates (task = (2 * 2) of BM * BN tiles)
-  auto compute_task_coords = [&](int task_id) -> std::tuple<int, int> {
-    const int task_grid_m = g.M / (CONFIG::BM * 2);
-    const int task_grid_n = g.N / (CONFIG::BN * 2);
+  // map task_id to coordinates (task = 2BM * 2BN)
+  auto compute_task_coords = [&](int task_id) -> std::tuple<uint32_t, uint32_t> {
+    uint32_t m = task_id;
+    m &= 0x55555555;                  // Mask: 0101010101...
+    m = (m | (m >> 1)) & 0x33333333;  // Mask: 0011001100...
+    m = (m | (m >> 2)) & 0x0f0f0f0f;  // Mask: 0000111100...
+    m = (m | (m >> 4)) & 0x00ff00ff;
+    m = (m | (m >> 8)) & 0x0000ffff;
 
-    const int group_size = CONFIG::SWIZZLE_GRID_M * task_grid_n;
-    const int group = task_id / group_size;
-    const int local = task_id % group_size;
+    uint32_t n = task_id >> 1;
+    n &= 0x55555555;                  // Mask: 0101010101...
+    n = (n | (n >> 1)) & 0x33333333;  // Mask: 0011001100...
+    n = (n | (n >> 2)) & 0x0f0f0f0f;  // Mask: 0000111100...
+    n = (n | (n >> 4)) & 0x00ff00ff;
+    n = (n | (n >> 8)) & 0x0000ffff;
 
-    const int local_m = local % CONFIG::SWIZZLE_GRID_M;
-    const int local_n = local / CONFIG::SWIZZLE_GRID_M;
-
-    const int task_id_m = group * CONFIG::SWIZZLE_GRID_M + local_m;
-
-    return {task_id_m, local_n};
+    return {m, n};
   };
 
   // instruction descriptor
@@ -256,9 +258,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       uint32_t mma_phase = 1;
 
       for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
-        const auto [task_idx_m, task_idx_n] = compute_task_coords(task_id);
-        const int offset_m = (task_idx_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
-        const int offset_n_1 = (task_idx_n * 2 * CONFIG::BN) + (cta_rank * (CONFIG::BN / 2));
+        const auto [task_m, task_n] = compute_task_coords(task_id);
+        const int offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
+        const int offset_n_1 = (task_n * 2 * CONFIG::BN) + (cta_rank * (CONFIG::BN / 2));
         const int offset_n_2 = offset_n_1 + CONFIG::BN;
 
         for (int k_iter = 0; k_iter < grid_k; k_iter++) {
@@ -390,9 +392,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
     int compute_phase = 0;
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
-      const auto [task_id_m, task_id_n] = compute_task_coords(task_id);
-      const int offset_m = (task_id_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
-      const int offset_n = (task_id_n * 2 * CONFIG::BN) + (warpgroup_id * CONFIG::BN);
+      const auto [task_m, task_n] = compute_task_coords(task_id);
+      const int offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
+      const int offset_n = (task_n * 2 * CONFIG::BN) + (warpgroup_id * CONFIG::BN);
 
       // wait on compute mbarrier
       const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (warpgroup_id * 16);
