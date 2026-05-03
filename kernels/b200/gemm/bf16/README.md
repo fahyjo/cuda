@@ -123,6 +123,8 @@ err mean:  0.000198376
 err max:             1
 ```
 
+DOUBLE ACCUMULATE
+
 Allocated device memory
 Initialized matrices on device
 Computed reference GEMM on device
@@ -156,6 +158,8 @@ abs mean:      34.0431
 abs max:           248
 err mean:   0.00059308
 err max:             1
+
+FIX SPILLAGE
 
 Allocated device memory
 Initialized matrices on device
