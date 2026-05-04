@@ -468,7 +468,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
           
           for (int n = 0; n < 2; n++) {
             const int col = (n * 2) + (lane_id / 16);
-            const uint32_t offset = row * 64 + col * 16;
+            const int swizzle_col = col ^ ((row & 0b110) >> 1);
+            const uint32_t offset = row * 64 + swizzle_col * 16;
 
             const int reg_idx = i * 8 + m * 64 + n * 4;
             asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
@@ -558,7 +559,7 @@ __host__ void init_2d_tensor_map(CUtensorMap* tmap, nv_bfloat16* ptr, uint64_t g
     box_dim,
     element_strides,
     CUtensorMapInterleave_enum::CU_TENSOR_MAP_INTERLEAVE_NONE,
-    CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_NONE,
+    CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B,
     CUtensorMapL2promotion_enum::CU_TENSOR_MAP_L2_PROMOTION_NONE,
     CUtensorMapFloatOOBfill_enum::CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE
   ));
