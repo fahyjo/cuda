@@ -88,6 +88,9 @@ struct config {
 
   // cta smem size
   static constexpr int SMEM_SIZE = LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE + STORE_WARPGROUPS * STORE_PIPE_DEPTH * STORE_PIPE_BUFFER_SIZE;
+
+  // scheduler mbarriers
+  static constexpr int SCHEDULER_MBARRIERS = 3;
 };
 
 struct globals {
@@ -131,6 +134,23 @@ __device__ inline void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
   );
 }
 
+__device__ __forceinline__ void clc_is_canceled(uint32_t response_addr, uint32_t &is_valid, uint32_t &cta_id) {
+  asm volatile(
+    "{\n\t"
+    ".reg .b128 handle;\n\t"
+    ".reg .pred p;\n\t"
+    "mov.s32 %0, 0;\n\t"
+    "ld.shared.b128 handle, [%2];\n\t"
+    "clusterlaunchcontrol.query_cancel.is_canceled.pred.b128 p, handle;\n\t"
+    "@p mov.s32 %0, 1;\n\t"
+    "clusterlaunchcontrol.query_cancel.get_first_ctaid::x.b32.b128 %1, handle;\n\t"
+    "}\n\t"
+    : "=r"(is_valid), "=r"(cta_id)
+    : "r"(response_addr)
+    : "memory"
+  );
+}
+
 __device__ inline uint64_t encode_desc(uint64_t desc) {
   return (desc & 0x3'FFFFULL) >> 4ULL;
 }
@@ -148,8 +168,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
   const int grid_n = g.N / CONFIG::BN;
   const int grid_k = g.K / CONFIG::BK;
 
-  const int num_ctas = gridDim.x;
-  const int num_clusters = num_ctas / 2;
+  //const int num_ctas = gridDim.x;
+  //const int num_clusters = num_ctas / 2;
   const int num_tasks = (g.M * g.N) / CONFIG::TASK_SIZE;
 
   uint32_t cluster_id;
@@ -164,11 +184,16 @@ __global__ void kernel(const __grid_constant__ globals g) {
   const uint32_t store_pipe_addr = load_pipe_addr + (CONFIG::LOAD_PIPE_DEPTH * CONFIG::LOAD_PIPE_BUFFER_SIZE);
 
   // set up mbarriers
-  __shared__ __align__(8) uint64_t __mbars[CONFIG::LOAD_PIPE_MBARRIERS + CONFIG::COMPUTE_PIPE_MBARRIERS];
+  __shared__ __align__(8) uint64_t __mbars[CONFIG::LOAD_PIPE_MBARRIERS + CONFIG::COMPUTE_PIPE_MBARRIERS + CONFIG::SCHEDULER_MBARRIERS];
   const uint32_t load_pipe_mbar_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__mbars));
   const uint32_t compute_pipe_mbar_addr = load_pipe_mbar_addr + (CONFIG::LOAD_PIPE_MBARRIERS * 8);
+  const uint32_t scheduler_mbar_addr = compute_pipe_mbar_addr + (CONFIG::COMPUTE_PIPE_MBARRIERS * 8);
 
-  // set up tmem
+  // holds try cancel response
+  __shared__ __align__(16) uint8_t __try_cancel_resp[16];
+  const uint32_t try_cancel_resp_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__try_cancel_resp));
+
+  // holds tmem addr
   __shared__ uint32_t tmem_addr[1];
 
   if (warp_id == 0 && elect_thread()) {
@@ -195,6 +220,20 @@ __global__ void kernel(const __grid_constant__ globals g) {
       const uint32_t store_mbar_addr = compute_mbar_addr + 8;
       asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(store_mbar_addr), "r"(2));
     }
+
+    // initialize scheduler mbarriers
+    // cta 0 and cta 1 store warpgroups send store completion signal to cta 0
+    const uint32_t curr_task_mbar_addr = scheduler_mbar_addr;
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(curr_task_mbar_addr), "r"(4));
+
+    // cta 0 scheduler warp sends try_cancel completion signal to cta 0 and cta 1
+    const uint32_t try_cancel_mbar_addr = curr_task_mbar_addr + 8;
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(try_cancel_mbar_addr), "r"(1));
+
+    // cta 0 scheduler, load, compute warps and store warpgroups send is_canceled completion signal to cta 0
+    // cta 1 load warp and store warpgroups send is_canceled completion signal to cta 0
+    const uint32_t is_canceled_mbar_addr = try_cancel_mbar_addr + 8;
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(is_canceled_mbar_addr), "r"(9));
 
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
@@ -254,10 +293,13 @@ __global__ void kernel(const __grid_constant__ globals g) {
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(144));
 
     if (warp_id == 8 && elect_thread()) {
+      int task_id = cluster_id;
+      uint32_t try_cancel_phase = 0;
+
       int buf_idx = 0;
       uint32_t mma_phase = 1;
 
-      for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
+      while(true) {
         const auto [task_m, task_n] = compute_task_coords(task_id);
         const int offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
         const int offset_n_1 = (task_n * 2 * CONFIG::BN) + (cta_rank * (CONFIG::BN / 2));
@@ -291,16 +333,37 @@ __global__ void kernel(const __grid_constant__ globals g) {
             mma_phase ^= 1;
           }
         }
+
+        // wait on try_cancel mbarrier
+        const uint32_t try_cancel_mbar_addr = scheduler_mbar_addr + 8;
+        mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
+        try_cancel_phase ^= 1;
+
+        // issue is_canceled
+        uint32_t is_valid, cta_id;
+        clc_is_canceled(try_cancel_resp_addr, is_valid, cta_id);
+
+        // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 is_canceled mbarrier
+        const uint32_t is_canceled_mbar_addr = (try_cancel_mbar_addr + 8) & 0xFEFFFFFF;;
+        asm volatile("mbarrier.arrive.release.cta.shared::cluster.b64 _, [%0];\n" :: "r"(is_canceled_mbar_addr));
+
+        // exit if there is no next task
+        if (!is_valid) {
+          break;
+        }
+        task_id = cta_id / 2;
       }
-    } else if ((warp_id == 9 || warp_id == 10) && cta_rank == 0 && elect_thread()) {
+    } else if (cta_rank == 0 && (warp_id == 9 || warp_id == 10) && elect_thread()) {
       const int compute_warp_idx = warp_id == 9 ? 0 : 1;
       const uint32_t tmem_dst = t_addr + compute_warp_idx * CONFIG::BN;
+
+      uint32_t try_cancel_phase = 0;
       
       int buf_idx = 0;
       uint32_t tma_phase = 0;
       uint32_t store_phase = 1;
       
-      for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
+      while(true) {
         // wait on store mbarrier
         const uint32_t store_mbar_addr = compute_pipe_mbar_addr + (compute_warp_idx * 16) + 8;
         mbarrier_try_wait(store_mbar_addr, store_phase);
@@ -381,17 +444,83 @@ __global__ void kernel(const __grid_constant__ globals g) {
         constexpr uint16_t cta_mask = 0x0003;
         asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n"
                     :: "r"(compute_mbar_addr), "h"(cta_mask) : "memory");
+
+        // wait on try_cancel mbarrier
+        const uint32_t try_cancel_mbar_addr = scheduler_mbar_addr + 8;
+        mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
+        try_cancel_phase ^= 1;
+
+        // issue is_canceled
+        uint32_t is_valid, cta_id;
+        clc_is_canceled(try_cancel_resp_addr, is_valid, cta_id);
+
+        // cta 0 executes mbarrier arrive operation on cta 0 is_canceled mbarrier
+        const uint32_t is_canceled_mbar_addr = (try_cancel_mbar_addr + 8);
+        asm volatile("mbarrier.arrive.release.cta.shared::cluster.b64 _, [%0];\n" :: "r"(is_canceled_mbar_addr));
+
+        // exit if there is no next task
+        if (!is_valid) {
+          break;
+        }
+      }
+    } else if (cta_rank == 0 && warp_id == 11 && elect_thread()) {
+      uint32_t curr_task_phase = 0;
+      uint32_t try_cancel_phase = 0;
+      uint32_t is_canceled_phase = 0;
+
+      while (true) {
+        // wait on curr_task mbarrier
+        const uint32_t curr_task_mbar_addr = scheduler_mbar_addr;
+        mbarrier_try_wait(curr_task_mbar_addr, curr_task_phase);
+        curr_task_phase ^= 1;
+
+        // cta 0 executes arrive and expect-tx operations on cta 0 and cta 1 try_cancel mbarrier
+        const uint32_t try_cancel_mbar_addr = curr_task_mbar_addr + 8;
+        asm volatile("mbarrier.arrive.expect_tx.release.cta.shared::cluster.b64 _, [%0], %1;\n"
+                    :: "r"(try_cancel_mbar_addr), "r"(16) : "memory");
+        uint32_t peer_addr;
+        asm volatile("mapa.shared::cluster.u32 %0, %1, %2;" : "=r"(peer_addr) : "r"(try_cancel_mbar_addr), "r"(1));
+        asm volatile("mbarrier.arrive.expect_tx.release.cta.shared::cluster.b64 _, [%0], %1;\n"
+                    :: "r"(peer_addr), "r"(16) : "memory");
+
+        // issue try_cancel
+        // cta 0 executes complete-tx operation on cta 0 and cta 1 try_cancel mbarrier
+        asm volatile("clusterlaunchcontrol.try_cancel.async.shared::cta.mbarrier::complete_tx::bytes.multicast::cluster::all.b128 [%0], [%1];\n"
+                    :: "r"(try_cancel_resp_addr), "r"(try_cancel_mbar_addr) : "memory");
+
+        // wait on try_cancel mbarrier
+        mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
+        try_cancel_phase ^= 1;
+
+        // issue is_canceled
+        uint32_t is_valid, cta_id;
+        clc_is_canceled(try_cancel_resp_addr, is_valid, cta_id);
+
+        // cta 0 executes mbarrier arrive operation on cta 0 is_canceled mbarrier
+        const uint32_t is_canceled_mbar_addr = try_cancel_mbar_addr + 8;
+        asm volatile("mbarrier.arrive.release.cta.shared::cluster.b64 _, [%0];\n" :: "r"(is_canceled_mbar_addr));
+
+        // exit if there is no next task
+        if (!is_valid) {
+          break;
+        }
+
+        // wait on is_canceled mbarrier
+        mbarrier_try_wait(is_canceled_mbar_addr, is_canceled_phase);
+        is_canceled_phase ^= 1;
       }
     }
   } else {
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(176));
-
     const int store_warp_id = warp_id % 4;
+
+    int task_id = cluster_id;
+    uint32_t try_cancel_phase = 0;
 
     int compute_phase = 0;
 
-    for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
+    while(true) {
       const auto [task_m, task_n] = compute_task_coords(task_id);
       const int offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
       const int offset_n = (task_n * 2 * CONFIG::BN) + (warpgroup_id * CONFIG::BN);
@@ -443,10 +572,13 @@ __global__ void kernel(const __grid_constant__ globals g) {
       // guarantee tmem is completely drained before signaling that it is safe to accumulate into tmem
       asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
       
-      // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
+      // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier and cta 0 curr_task mbarrier
       if (store_warp_id == 0 && elect_thread()) {
         const uint32_t store_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
         asm volatile("mbarrier.arrive.release.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
+
+        const uint32_t curr_task_mbar_addr = scheduler_mbar_addr & 0xFEFFFFFF;
+        asm volatile("mbarrier.arrive.release.cta.shared::cluster.b64 _, [%0];\n" :: "r"(curr_task_mbar_addr) : "memory");
       }
 
       // rmem -> smem -> gmem
@@ -500,6 +632,27 @@ __global__ void kernel(const __grid_constant__ globals g) {
       // wait for all committed tma groups to complete
       asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
       asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
+
+      // wait on try_cancel mbarrier
+      const uint32_t try_cancel_mbar_addr = scheduler_mbar_addr + 8;
+      mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
+      try_cancel_phase ^= 1;
+
+      // issue is_canceled
+      uint32_t is_valid, cta_id;
+      clc_is_canceled(try_cancel_resp_addr, is_valid, cta_id);
+
+      // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 is_canceled mbarrier
+      if (store_warp_id == 0 && elect_thread()) {
+        const uint32_t is_canceled_mbar_addr = (try_cancel_mbar_addr + 8) & 0xFEFFFFFF;
+        asm volatile("mbarrier.arrive.release.cta.shared::cluster.b64 _, [%0];\n" :: "r"(is_canceled_mbar_addr));
+      }
+
+      // exit if there is no next task
+      if (!is_valid) {
+        break;
+      }
+      task_id = cta_id / 2;
     }
   }
 
@@ -769,7 +922,8 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, CONFIG::SMEM_SIZE));
 
   // prepare kernel launch config
-  dim3 grid(148);
+  const int num_tasks = (M * N) / CONFIG::TASK_SIZE;
+  dim3 grid(num_tasks * 2);
   dim3 block(CONFIG::CTA_SIZE);
   LaunchConfig<true, true> launch_config(grid, block, CONFIG::SMEM_SIZE, 0, 2);
 
