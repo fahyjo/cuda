@@ -478,10 +478,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
         const uint32_t try_cancel_mbar_addr = curr_task_mbar_addr + 8;
         asm volatile("mbarrier.arrive.expect_tx.release.cta.shared::cluster.b64 _, [%0], %1;\n"
                     :: "r"(try_cancel_mbar_addr), "r"(16) : "memory");
-        uint32_t peer_addr;
-        asm volatile("mapa.shared::cluster.u32 %0, %1, %2;" : "=r"(peer_addr) : "r"(try_cancel_mbar_addr), "r"(1));
         asm volatile("mbarrier.arrive.expect_tx.release.cta.shared::cluster.b64 _, [%0], %1;\n"
-                    :: "r"(peer_addr), "r"(16) : "memory");
+                    :: "r"(try_cancel_mbar_addr | 0x01000000), "r"(16) : "memory");
 
         // issue try_cancel
         // cta 0 executes complete-tx operation on cta 0 and cta 1 try_cancel mbarrier
