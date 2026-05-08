@@ -1,4 +1,4 @@
-.PHONY: modal clean bin ptx sass
+.PHONY: modal clean bin run ptx sass
 
 SRC := kernel.cu
 OUT := out/out
@@ -26,6 +26,9 @@ modal:
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
 	$(CMD_PREFIX) $(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
+
+run: bin
+	$(OUT)
 
 ptx: $(SRC)
 	@mkdir -p $(dir $(OUT))
