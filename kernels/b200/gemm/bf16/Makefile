@@ -1,5 +1,13 @@
 .PHONY: modal clean bin run ptx sass
 
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+    DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(PWD):/workspace -w /workspace $(DOCKER_IMAGE)
+else
+    CMD_PREFIX :=
+endif
+
 SRC := kernel.cu
 OUT := out/out
 
@@ -9,16 +17,6 @@ NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
 NVCCFLAGS += --expt-relaxed-constexpr --std=c++20
 NVCCFLAGS += -lcuda
 NVCCFLAGS += -Xptxas=--warn-on-spills -Xptxas=--verbose -Xnvlink=--verbose
-
-UNAME_S := $(shell uname -s)
-ifeq ($(UNAME_S),Darwin)
-    # Mac - use Docker
-    DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(PWD):/workspace -w /workspace $(DOCKER_IMAGE)
-else
-    # Linux - run directly
-    CMD_PREFIX :=
-endif
 
 modal:
 	modal run modal/run_modal.py
