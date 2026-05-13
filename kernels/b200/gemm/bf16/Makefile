@@ -3,7 +3,8 @@
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(PWD):/workspace -w /workspace $(DOCKER_IMAGE)
+    REPO_ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(REPO_ROOT):/workspace -w /workspace/kernels/b200/gemm/bf16 $(DOCKER_IMAGE)
 else
     CMD_PREFIX :=
 endif

@@ -1,0 +1,41 @@
+.PHONY: modal clean bin run ptx sass
+
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+    DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
+    REPO_ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(REPO_ROOT):/workspace -w /workspace/kernels/b200/gemm/bf16/kernel-profile $(DOCKER_IMAGE)
+else
+    CMD_PREFIX :=
+endif
+
+SRC := kernel-profile.cu
+OUT := out/out
+
+NVCC := nvcc
+NVCCFLAGS += -O3 --use_fast_math
+NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
+NVCCFLAGS += --expt-relaxed-constexpr --std=c++20
+NVCCFLAGS += -lcuda
+NVCCFLAGS += -Xptxas=--warn-on-spills -Xptxas=--verbose -Xnvlink=--verbose
+
+modal:
+	modal run modal/run_modal.py
+
+bin: $(SRC)
+	@mkdir -p $(dir $(OUT))
+	$(CMD_PREFIX) $(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
+
+run: bin
+	$(OUT)
+
+ptx: $(SRC)
+	@mkdir -p $(dir $(OUT))
+	$(CMD_PREFIX) $(NVCC) $(SRC) $(NVCCFLAGS) --ptx -o $(OUT).ptx
+
+sass: $(SRC)
+	@mkdir -p $(dir $(OUT))
+	$(CMD_PREFIX) bash -c "$(NVCC) $(SRC) $(NVCCFLAGS) -cubin -o $(OUT).cubin && cuobjdump --dump-sass $(OUT).cubin > $(OUT).sass"
+
+clean:
+	rm -rf out/*
