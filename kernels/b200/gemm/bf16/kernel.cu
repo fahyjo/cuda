@@ -106,12 +106,11 @@ struct globals {
 
   uint64_t* profiler_ptr;
 
-  int M;
-  int N;
   int K;
 };
 
-__device__ inline uint32_t elect_thread() {
+__device__ __forceinline__
+uint32_t elect_thread() {
   uint32_t pred = 0;
   asm volatile(
     "{\n\t"
@@ -125,7 +124,8 @@ __device__ inline uint32_t elect_thread() {
   return pred;
 }
 
-__device__ inline void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
+__device__ __forceinline__
+void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
   uint32_t ticks = 0x989680;
   asm volatile(
     "{\n\t"
@@ -140,7 +140,8 @@ __device__ inline void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
   );
 }
 
-__device__ __forceinline__ void clc_is_canceled(uint32_t response_addr, uint32_t &is_valid, uint32_t &cta_id) {
+__device__ __forceinline__
+void clc_is_canceled(uint32_t response_addr, uint32_t &is_valid, uint32_t &cta_id) {
   asm volatile(
     "{\n\t"
     ".reg .b128 handle;\n\t"
@@ -157,7 +158,8 @@ __device__ __forceinline__ void clc_is_canceled(uint32_t response_addr, uint32_t
   );
 }
 
-__device__ inline uint64_t encode_desc(uint64_t desc) {
+__device__ __forceinline__
+uint64_t encode_desc(uint64_t desc) {
   return (desc & 0x3'FFFFULL) >> 4ULL;
 }
 
@@ -942,7 +944,7 @@ __host__ void profile(size_t M, size_t N, size_t K) {
 
   std::vector<globals> g;
   for (int i = 0; i < arg_group_count; i++) {
-      g.push_back(globals{a_tmaps[i], b_tmaps[i], c_tmaps[i], c_ptrs[i], profile_ptr, static_cast<int>(M), static_cast<int>(N), static_cast<int>(K)});
+      g.push_back(globals{a_tmaps[i], b_tmaps[i], c_tmaps[i], c_ptrs[i], profile_ptr, static_cast<int>(K)});
   }
 
   // set kernel attributes
@@ -1081,7 +1083,7 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
   uint64_t* profile_ptr = nullptr;
   std::vector<globals> g;
   for (int i = 0; i < arg_group_count; i++) {
-      g.push_back(globals{a_tmaps[i], b_tmaps[i], c_tmaps[i], c_ptrs[i], profile_ptr, static_cast<int>(M), static_cast<int>(N), static_cast<int>(K)});
+      g.push_back(globals{a_tmaps[i], b_tmaps[i], c_tmaps[i], c_ptrs[i], profile_ptr, static_cast<int>(K)});
   }
 
   // set kernel attributes
@@ -1151,7 +1153,7 @@ __host__ void benchmark(size_t M, size_t N, size_t K) {
 }
 
 __host__ int main() {
-  constexpr bool is_profile = true;
+  constexpr bool is_profile = false;
 
   if constexpr (is_profile) {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
