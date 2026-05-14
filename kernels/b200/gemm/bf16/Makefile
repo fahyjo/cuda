@@ -1,4 +1,4 @@
-.PHONY: modal clean bin run ptx sass
+.PHONY: bench profile clean run ptx sass
 
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
@@ -19,8 +19,11 @@ NVCCFLAGS += --expt-relaxed-constexpr --std=c++20
 NVCCFLAGS += -lcuda
 NVCCFLAGS += -Xptxas=--warn-on-spills -Xptxas=--verbose -Xnvlink=--verbose
 
-modal:
-	modal run modal/run_modal.py
+bench:
+	modal run modal/main.py --mode benchmark
+
+profile:
+	modal run modal/main.py --mode profile
 
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
