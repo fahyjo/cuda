@@ -17,12 +17,7 @@ image = (
 app = modal.App("b200-gemm-bf16", image=image)
 
 
-@app.function(gpu="B200", timeout=90)
-def benchmark():
-  print("Booting on B200 ...\n")
-
-  print("Compiling and Running Benchmark ...\n")
-  print("-" * 40)
+def run_kernel():
   try:
     out = subprocess.run(["make", "run"], cwd=REMOTE_DIR, check=True, capture_output=True, text=True)
     print(out.stdout)
@@ -33,24 +28,24 @@ def benchmark():
     print(e.stderr)
     print(e.stdout)
     sys.exit(1)
+
+
+@app.function(gpu="B200", timeout=90)
+def benchmark():
+  print("Booting on B200 ...\n")
+  print("Compiling and Running Benchmark ...\n")
+  print("-" * 40)
+
+  run_kernel()
 
 
 @app.function(gpu="B200", timeout=90)
 def profile():
   print("Booting on B200 ...\n")
-
   print("Compiling and Running Profile ...\n")
   print("-" * 40)
-  try:
-    out = subprocess.run(["make", "run"], cwd=REMOTE_DIR, check=True, capture_output=True, text=True)
-    print(out.stdout)
-    if out.stderr:
-      print(out.stderr)
-  except subprocess.CalledProcessError as e:
-    print("Error\n")
-    print(e.stderr)
-    print(e.stdout)
-    sys.exit(1)
+  
+  run_kernel()
   
   with open(f"{REMOTE_DIR}/profile.json", "rb") as f:
     return gzip.compress(f.read())
