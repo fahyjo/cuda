@@ -1150,9 +1150,9 @@ void benchmark(size_t M, size_t N, size_t K) {
   CHECK_CUDA(cudaStreamDestroy(stream));
   CHECK_CUDA(cudaFree(ref_ptr));
   for (int i = 0; i < buf_count; i++) {
-      CHECK_CUDA(cudaFree(a_ptrs[i]));
-      CHECK_CUDA(cudaFree(b_ptrs[i]));
-      CHECK_CUDA(cudaFree(d_ptrs[i]));
+    CHECK_CUDA(cudaFree(a_ptrs[i]));
+    CHECK_CUDA(cudaFree(b_ptrs[i]));
+    CHECK_CUDA(cudaFree(d_ptrs[i]));
   }
 }
 
