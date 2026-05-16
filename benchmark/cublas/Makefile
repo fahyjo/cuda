@@ -12,7 +12,7 @@ NVCCFLAGS += -Xnvlink=--verbose -Xptxas=--verbose -Xptxas=--warn-on-spills
 NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
 
 bench:
-	APP=cublas-b200-gemm-bf16 modal run ../modal/main.py --mode benchmark
+	modal run main.py --mode benchmark
 
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
