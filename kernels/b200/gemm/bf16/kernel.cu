@@ -8,7 +8,7 @@
 #include <iostream>
 #include <iomanip>
 #include "profiler.h"
-#include "chrome_trace.h"
+#include "trace.h"
 
 
 #define CHECK_CUDA(call) \
