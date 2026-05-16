@@ -7,8 +7,8 @@
 #include <vector>
 #include <iostream>
 #include <iomanip>
-#include "../../../../benchmark/profile/profiler.h"
-#include "../../../../benchmark/profile/chrome_trace.h"
+#include "profiler.h"
+#include "chrome_trace.h"
 
 
 #define CHECK_CUDA(call) \

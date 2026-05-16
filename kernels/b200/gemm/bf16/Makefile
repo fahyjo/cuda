@@ -1,29 +1,36 @@
 .PHONY: bench profile clean run ptx sass
 
+REPO_ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-    REPO_ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
-    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(REPO_ROOT):/workspace -w /workspace/kernels/b200/gemm/bf16 $(DOCKER_IMAGE)
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(REPO_ROOT):/root -w /root/kernels/b200/gemm/bf16 $(DOCKER_IMAGE)
+    ROOT := /root
 else
     CMD_PREFIX :=
+    ifdef MODAL_ENVIRONMENT
+        ROOT := /root
+    else
+        ROOT := $(REPO_ROOT)
+    endif
 endif
 
 SRC := kernel.cu
 OUT := out/out
 
 NVCC := nvcc
-NVCCFLAGS += -O3 --use_fast_math
-NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
-NVCCFLAGS += --expt-relaxed-constexpr --std=c++20
+NVCCFLAGS += --std=c++20 -O3 --use_fast_math
 NVCCFLAGS += -lcuda
-NVCCFLAGS += -Xptxas=--warn-on-spills -Xptxas=--verbose -Xnvlink=--verbose
+NVCCFLAGS += --expt-extended-lambda --expt-relaxed-constexpr
+NVCCFLAGS += -Xnvlink=--verbose -Xptxas=--verbose -Xptxas=--warn-on-spills
+NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
+NVCCFLAGS += -I$(ROOT)/benchmark/profile
 
 bench:
-	modal run modal/main.py --mode benchmark
+	modal run $(REPO_ROOT)/benchmark/modal/main.py --mode benchmark
 
 profile:
-	modal run modal/main.py --mode profile
+	modal run $(REPO_ROOT)/benchmark/modal/main.py --mode profile
 
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
