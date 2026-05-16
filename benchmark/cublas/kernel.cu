@@ -188,7 +188,7 @@ void benchmark(int M, int N, int K) {
 
 __host__
 int main() {
-  std::cout << "cuBLAS B200 BF16 GEMM Benchmark" << std::endl;
+  std::cout << "cuBLAS B200 BF16 GEMM Benchmark" << std::endl << std::endl;
 
   benchmark(1024, 1024, 1024);
   benchmark(2048, 2048, 2048);
