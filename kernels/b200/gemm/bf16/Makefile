@@ -1,22 +1,22 @@
 .PHONY: bench profile clean run ptx sass
 
-REPO_ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(REPO_ROOT):/root -w /root/kernels/b200/gemm/bf16 $(DOCKER_IMAGE)
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/root -w /root/kernels/b200/gemm/bf16 $(DOCKER_IMAGE)
     ROOT := /root
 else
     CMD_PREFIX :=
     ifdef MODAL_ENVIRONMENT
         ROOT := /root
     else
-        ROOT := $(REPO_ROOT)
+        ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
     endif
 endif
 
 SRC := kernel.cu
-OUT := out/out
+OUT := out/kernel.out
+CMD := ./out/kernel.out
 
 NVCC := nvcc
 NVCCFLAGS += --std=c++20 -O3 --use_fast_math
@@ -27,17 +27,17 @@ NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
 NVCCFLAGS += -I$(ROOT)/benchmark/profile
 
 bench:
-	modal run $(REPO_ROOT)/benchmark/modal/main.py --mode benchmark
+	APP=b200-gemm-bf16 modal run ../../../../benchmark/modal/main.py --mode benchmark
 
 profile:
-	modal run $(REPO_ROOT)/benchmark/modal/main.py --mode profile
+	APP=b200-gemm-bf16 modal run ../../../../benchmark/modal/main.py --mode profile
 
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
 	$(CMD_PREFIX) $(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
 
 run: bin
-	$(OUT)
+	$(CMD)
 
 ptx: $(SRC)
 	@mkdir -p $(dir $(OUT))
