@@ -27,10 +27,10 @@ NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
 NVCCFLAGS += -I$(ROOT)/benchmark/profile
 
 bench:
-	APP=b200-gemm-bf16 modal run ../../../../benchmark/modal/main.py --mode benchmark
+	modal run main.py --mode benchmark
 
 profile:
-	APP=b200-gemm-bf16 modal run ../../../../benchmark/modal/main.py --mode profile
+	modal run main.py --mode profile
 
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
@@ -48,4 +48,4 @@ sass: $(SRC)
 	$(CMD_PREFIX) bash -c "$(NVCC) $(SRC) $(NVCCFLAGS) -cubin -o $(OUT).cubin && cuobjdump --dump-sass $(OUT).cubin > $(OUT).sass"
 
 clean:
-	rm -rf out/*
+	rm -rf out/
