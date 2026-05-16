@@ -13,6 +13,7 @@
 
 static constexpr int WARMUP_ITERS = 500;
 static constexpr int BENCHMARK_ITERS = 100;
+static constexpr int PROFILE_ITERS = 1;
 
 #define CHECK_CUDA(call) \
     do { \
@@ -883,45 +884,51 @@ static inline void process_profile(uint64_t* d_out, size_t count, const std::str
 }
 
 template<typename CONFIG, typename PROFILER>
-__host__ void profile(size_t M, size_t N, size_t K) {
-  std::cout << "Shape: " << M << " * " << N << std::endl;
+__host__
+void profile(int M, int N, int K) {
+  std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
 
   // cooldown between profiles
   std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
-  cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0);
-  const size_t arg_size = 2 * (size_t(M) * K + size_t(N) * K + size_t(M) * N);
-  const size_t ideal_arg_size = size_t(l2_cache_size) * 3;
-  const int arg_group_count = (arg_size > ideal_arg_size) ? 1 : int(ideal_arg_size / arg_size) + 1;
+  CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
+  const size_t cache_footprint = 2 * (size_t(M) * K + size_t(N) * K + size_t(M) * N);
+  const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
+  const int buf_count = (cache_footprint > min_cache_footprint) ? 1 : int(min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
-  std::vector<nv_bfloat16*> a_ptrs(arg_group_count);
-  std::vector<nv_bfloat16*> b_ptrs(arg_group_count);
-  std::vector<nv_bfloat16*> c_ptrs(arg_group_count);
+  std::vector<nv_bfloat16*> a_ptrs(buf_count);
+  std::vector<nv_bfloat16*> b_ptrs(buf_count);
+  std::vector<nv_bfloat16*> d_ptrs(buf_count);
   nv_bfloat16* ref_ptr;
   uint64_t* profile_ptr;
-  for (int i = 0; i < arg_group_count; i++) {
-      CHECK_CUDA(cudaMalloc(&a_ptrs[i], M*K*sizeof(nv_bfloat16)));
-      CHECK_CUDA(cudaMalloc(&b_ptrs[i], K*N*sizeof(nv_bfloat16)));
-      CHECK_CUDA(cudaMalloc(&c_ptrs[i], M*N*sizeof(nv_bfloat16)));
+
+  size_t size_a = size_t(M) * K;
+  size_t size_b = size_t(N) * K;
+  size_t size_d = size_t(M) * N;
+  size_t size_profile = size_t(CONFIG::NUM_CLUSTERS) * PROFILER::CLUSTER_PROFILE_SIZE;
+  for (int i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaMalloc(&a_ptrs[i], size_a * sizeof(nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&b_ptrs[i], size_b * sizeof(nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&d_ptrs[i], size_d * sizeof(nv_bfloat16)));
   }
-  CHECK_CUDA(cudaMalloc(&ref_ptr, M*N*sizeof(nv_bfloat16)));
-  CHECK_CUDA(cudaMalloc(&profile_ptr, CONFIG::NUM_CLUSTERS*PROFILER::CLUSTER_PROFILE_SIZE*sizeof(uint64_t)));
+  CHECK_CUDA(cudaMalloc(&ref_ptr, size_d * sizeof(nv_bfloat16)));
+  CHECK_CUDA(cudaMalloc(&profile_ptr, size_profile * sizeof(uint64_t)));
   std::cout << "Allocated device memory" << std::endl;
 
-  // initialize matrices with random values on device
+  // initialize device memory with random values
   uint64_t seed = 2024;
-  for (int i = 0; i < arg_group_count; i++) {
-      fill<nv_bfloat16, FillMode::RANDOM>(a_ptrs[i], M*K, seed + i*100, -1.0f, 1.0f);
-      fill<nv_bfloat16, FillMode::RANDOM>(b_ptrs[i], K*N, seed + i*100 + 1, -1.0f, 1.0f);
-      fill<nv_bfloat16, FillMode::CONSTANT>(c_ptrs[i], M*N, 0.0f);
+  for (int i = 0; i < buf_count; i++) {
+    fill<nv_bfloat16, FillMode::RANDOM>(a_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
+    fill<nv_bfloat16, FillMode::RANDOM>(b_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
+    fill<nv_bfloat16, FillMode::CONSTANT>(d_ptrs[i], size_d, 0.0f);
   }
-  fill<nv_bfloat16, FillMode::CONSTANT>(ref_ptr, M*N, 0.0f);
-  fill<uint64_t, FillMode::CONSTANT>(profile_ptr, CONFIG::NUM_CLUSTERS*PROFILER::CLUSTER_PROFILE_SIZE, 0);
+  fill<nv_bfloat16, FillMode::CONSTANT>(ref_ptr, size_d, 0.0f);
+  fill<uint64_t, FillMode::CONSTANT>(profile_ptr, size_profile, 0);
   CHECK_CUDA(cudaDeviceSynchronize());
-  std::cout << "Initialized matrices on device" << std::endl;
+  std::cout << "Initialized device memory" << std::endl;
 
   // compute reference GEMM on device
   reference_gemm<nv_bfloat16, nv_bfloat16>(ref_ptr, a_ptrs[0], b_ptrs[0], M, N, K);
@@ -931,8 +938,8 @@ __host__ void profile(size_t M, size_t N, size_t K) {
   // prepare kernel inputs
   std::vector<CUtensorMap> a_tmaps;
   std::vector<CUtensorMap> b_tmaps;
-  std::vector<CUtensorMap> c_tmaps;
-  for (int i = 0; i < arg_group_count; i ++) {
+  std::vector<CUtensorMap> d_tmaps;
+  for (int i = 0; i < buf_count; i++) {
     CUtensorMap a_tmap;
     init_3d_tensor_map<CONFIG>(&a_tmap, a_ptrs[i], M, K, CONFIG::BM);
     a_tmaps.push_back(a_tmap);
@@ -941,91 +948,87 @@ __host__ void profile(size_t M, size_t N, size_t K) {
     init_3d_tensor_map<CONFIG>(&b_tmap, b_ptrs[i], N, K, CONFIG::BN / 2);
     b_tmaps.push_back(b_tmap);
 
-    CUtensorMap c_tmap;
-    init_2d_tensor_map<CONFIG>(&c_tmap, c_ptrs[i], M, N, CONFIG::BM);
-    c_tmaps.push_back(c_tmap);
+    CUtensorMap d_tmap;
+    init_2d_tensor_map<CONFIG>(&d_tmap, d_ptrs[i], M, N, CONFIG::BM);
+    d_tmaps.push_back(d_tmap);
   }
 
   std::vector<globals> g;
-  for (int i = 0; i < arg_group_count; i++) {
-      g.push_back(globals{a_tmaps[i], b_tmaps[i], c_tmaps[i], c_ptrs[i], profile_ptr, static_cast<int>(K)});
+  for (int i = 0; i < buf_count; i++) {
+      g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], d_ptrs[i], profile_ptr, K});
   }
 
   // set kernel attributes
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, CONFIG::SMEM_SIZE));
 
+  // create cuda stream
+  cudaStream_t stream;
+  CHECK_CUDA(cudaStreamCreate(&stream));
+
   // prepare kernel launch config
   const int num_tasks = (M * N) / CONFIG::TASK_SIZE;
-  dim3 grid(num_tasks * 2);
+  dim3 grid(CONFIG::CLUSTER_SIZE * num_tasks);
   dim3 block(CONFIG::CTA_SIZE);
-  LaunchConfig<true, false> launch_config(grid, block, CONFIG::SMEM_SIZE, 0, 2);
+  LaunchConfig<true, false> launch_config(grid, block, CONFIG::SMEM_SIZE, stream, CONFIG::CLUSTER_SIZE);
 
-  // number of iterations
-  int warmup_iters = 500;
-  int profile_iters = 1;
+  // warmup
+  for (int i = 0; i < WARMUP_ITERS; i++) {
+    int idx = i % buf_count;
+    cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
+  }
+  CHECK_CUDA(cudaStreamSynchronize(stream));
 
-  std::cout << "Profile Start" << std::endl;
+  fill<uint64_t, FillMode::CONSTANT>(profile_ptr, size_profile, 0);
+  CHECK_CUDA(cudaDeviceSynchronize());
 
-  // cuda events
+  // profile
   cudaEvent_t start, stop;
   CHECK_CUDA(cudaEventCreate(&start));
   CHECK_CUDA(cudaEventCreate(&stop));
 
-  CHECK_CUDA(cudaDeviceSynchronize());
-
-  // warmup
-  for (int i = 0; i < warmup_iters; i ++) {
-    int idx = i % arg_group_count;
+  CHECK_CUDA(cudaEventRecord(start, stream));
+  for (int i = 0; i < PROFILE_ITERS; i++) {
+    int idx = i % buf_count;
     cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
   }
-  fill<uint64_t, FillMode::CONSTANT>(profile_ptr, CONFIG::NUM_CLUSTERS*PROFILER::CLUSTER_PROFILE_SIZE, 0);
-  CHECK_CUDA(cudaDeviceSynchronize());
-  
-  CHECK_CUDA(cudaEventRecord(start));
-
-  // profile
-  for (int i = 0; i < profile_iters; i ++) {
-    int idx = i % arg_group_count;
-    cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
-  }
-
-  CHECK_CUDA(cudaEventRecord(stop));
-  CHECK_CUDA(cudaDeviceSynchronize());
-
-  std::cout << "Benchmark Complete" << std::endl;
+  CHECK_CUDA(cudaEventRecord(stop, stream));
+  CHECK_CUDA(cudaStreamSynchronize(stream));
 
   // calculate runtime and throughput
-  float milliseconds;
-  CHECK_CUDA(cudaEventElapsedTime(&milliseconds, start, stop));
-  double microseconds = milliseconds * 1000.0 / profile_iters;
-  double flops = double(2.0) * M * N * K;
-  double tflops = (flops / microseconds) / 1e6;
-  std::cout << "Average Runtime: " << microseconds << " us\n";
-  std::cout << "Average Throughput: " << tflops << " TFLOPs\n";
+  float ms = 0;
+  CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
+
+  double runtime_ms = static_cast<double>(ms) / PROFILE_ITERS;
+  double runtime_us = runtime_ms * 1000.0;
+  double runtime_s = runtime_ms / 1000.0;
+  int64_t flops = int64_t(2) * M * N * K;
+  double tflops = (double(flops) / 1e12) / runtime_s;
+
+  std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
+  std::cout << "Average Throughput: " << tflops << " TFLOPs" << std::endl;
 
   // verify results
-  check_correctness(c_ptrs[0], ref_ptr, M * N);
+  check_correctness(d_ptrs[0], ref_ptr, size_d);
 
   // process profile
-  process_profile<PROFILER>(profile_ptr, 74*PROFILER::CLUSTER_PROFILE_SIZE, "profile.json");
-
-  std::cout << std::endl;
+  process_profile<PROFILER>(profile_ptr, size_profile, "profile.json");
 
   // clean up
-  for (int i = 0; i < arg_group_count; i++) {
-      CHECK_CUDA(cudaFree(a_ptrs[i]));
-      CHECK_CUDA(cudaFree(b_ptrs[i]));
-      CHECK_CUDA(cudaFree(c_ptrs[i]));
-  }
-  CHECK_CUDA(cudaFree(ref_ptr));
-  CHECK_CUDA(cudaFree(profile_ptr));
   CHECK_CUDA(cudaEventDestroy(start));
   CHECK_CUDA(cudaEventDestroy(stop));
+  CHECK_CUDA(cudaStreamDestroy(stream));
+  CHECK_CUDA(cudaFree(ref_ptr));
+  CHECK_CUDA(cudaFree(profile_ptr));
+  for (int i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaFree(a_ptrs[i]));
+    CHECK_CUDA(cudaFree(b_ptrs[i]));
+    CHECK_CUDA(cudaFree(d_ptrs[i]));
+  }
 }
 
 template<typename CONFIG>
 __host__
-void benchmark(size_t M, size_t N, size_t K) {
+void benchmark(int M, int N, int K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
 
   // cooldown between benchmarks
@@ -1092,7 +1095,7 @@ void benchmark(size_t M, size_t N, size_t K) {
   uint64_t* profile_ptr = nullptr;
   std::vector<globals> g;
   for (int i = 0; i < buf_count; i++) {
-      g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], d_ptrs[i], profile_ptr, static_cast<int>(K)});
+      g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], d_ptrs[i], profile_ptr, K});
   }
 
   // set kernel attributes
