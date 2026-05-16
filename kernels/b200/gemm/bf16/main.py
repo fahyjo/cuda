@@ -1,10 +1,8 @@
 import modal
 import subprocess
 import sys
-import os
 import gzip
 from pathlib import Path
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent
 LOCAL_DIR = Path.cwd()
@@ -66,3 +64,6 @@ def main(mode: str):
     out_path.parent.mkdir(exist_ok=True)
     out_path.write_bytes(gzip.decompress(profile_bytes))
     print(f"Saved profile to {out_path}")
+  
+  else:
+    sys.exit(1)
