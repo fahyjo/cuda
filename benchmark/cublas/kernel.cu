@@ -178,12 +178,12 @@ void benchmark(int M, int N, int K) {
   CHECK_CUDA(cudaEventDestroy(start));
   CHECK_CUDA(cudaEventDestroy(stop));
   CHECK_CUDA(cudaStreamDestroy(stream));
+  CHECK_CUBLAS(cublasDestroy(handle));
   for (int i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaFree(a_ptrs[i]));
     CHECK_CUDA(cudaFree(b_ptrs[i]));
     CHECK_CUDA(cudaFree(d_ptrs[i]));
   }
-  CHECK_CUBLAS(cublasDestroy(handle));
 }
 
 __host__
