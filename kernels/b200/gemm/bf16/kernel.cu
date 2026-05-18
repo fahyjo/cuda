@@ -299,7 +299,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
   if (warpgroup_id == 2) {
     // relinquish registers
-    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(144));
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
 
     if (warp_id == 8 && elect_thread()) {
       int task_id = cluster_id;
@@ -530,7 +530,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   } else {
     // request registers
-    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(176));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(208));
     const int store_warp_id = warp_id % 4;
 
     int task_id = cluster_id;
@@ -1172,10 +1172,13 @@ int main() {
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(16384, 16384, 16384);
   } else {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(1024, 1024, 1024);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(2048, 2048, 2048);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(1024, 1024, 1024);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(2048, 2048, 2048);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(4096, 4096, 4096);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(4096, 4096, 4096);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(8192, 8192, 8192);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(8192, 8192, 8192);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(16384, 16384, 16384);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(16384, 16384, 16384);
   }
   
