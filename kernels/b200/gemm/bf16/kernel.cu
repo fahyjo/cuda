@@ -11,10 +11,6 @@
 #include "trace.h"
 
 
-static constexpr int WARMUP_ITERS = 500;
-static constexpr int BENCHMARK_ITERS = 100;
-static constexpr int PROFILE_ITERS = 1;
-
 #define CHECK_CUDA(call) \
     do { \
         cudaError_t err = call; \
@@ -971,8 +967,12 @@ void profile(int M, int N, int K) {
   dim3 block(CONFIG::CTA_SIZE);
   LaunchConfig<true, false> launch_config(grid, block, CONFIG::SMEM_SIZE, stream, CONFIG::CLUSTER_SIZE);
 
+  // iters
+  constexpr int warmup_iters = 500;
+  constexpr int profile_iters = 1;
+
   // warmup
-  for (int i = 0; i < WARMUP_ITERS; i++) {
+  for (int i = 0; i < warmup_iters; i++) {
     int idx = i % buf_count;
     cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
   }
@@ -987,7 +987,7 @@ void profile(int M, int N, int K) {
   CHECK_CUDA(cudaEventCreate(&stop));
 
   CHECK_CUDA(cudaEventRecord(start, stream));
-  for (int i = 0; i < PROFILE_ITERS; i++) {
+  for (int i = 0; i < profile_iters; i++) {
     int idx = i % buf_count;
     cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
   }
@@ -998,7 +998,7 @@ void profile(int M, int N, int K) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  double runtime_ms = static_cast<double>(ms) / PROFILE_ITERS;
+  double runtime_ms = static_cast<double>(ms) / profile_iters;
   double runtime_us = runtime_ms * 1000.0;
   double runtime_s = runtime_ms / 1000.0;
   int64_t flops = int64_t(2) * M * N * K;
@@ -1111,8 +1111,12 @@ void benchmark(int M, int N, int K) {
   dim3 block(CONFIG::CTA_SIZE);
   LaunchConfig<true, false> launch_config(grid, block, CONFIG::SMEM_SIZE, stream, CONFIG::CLUSTER_SIZE);
 
+  // iters
+  constexpr int warmup_iters = 500;
+  constexpr int benchmark_iters = 100;
+
   // warmup
-  for (int i = 0; i < WARMUP_ITERS; i++) {
+  for (int i = 0; i < warmup_iters; i++) {
     int idx = i % buf_count;
     cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
   }
@@ -1124,7 +1128,7 @@ void benchmark(int M, int N, int K) {
   CHECK_CUDA(cudaEventCreate(&stop));
 
   CHECK_CUDA(cudaEventRecord(start, stream));
-  for (int i = 0; i < BENCHMARK_ITERS; i++) {
+  for (int i = 0; i < benchmark_iters; i++) {
     int idx = i % buf_count;
     cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
   }
@@ -1135,7 +1139,7 @@ void benchmark(int M, int N, int K) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  double runtime_ms = static_cast<double>(ms) / BENCHMARK_ITERS;
+  double runtime_ms = static_cast<double>(ms) / benchmark_iters;
   double runtime_us = runtime_ms * 1000.0;
   double runtime_s = runtime_ms / 1000.0;
   int64_t flops = int64_t(2) * M * N * K;

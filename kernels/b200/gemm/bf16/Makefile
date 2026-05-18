@@ -15,8 +15,8 @@ else
 endif
 
 SRC := kernel.cu
-OUT := out/kernel.out
-CMD := ./out/kernel.out
+OUT := out/out
+CMD := ./out/out
 
 NVCC := nvcc
 NVCCFLAGS += --std=c++20 -O3 --use_fast_math
