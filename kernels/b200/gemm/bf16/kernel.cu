@@ -706,23 +706,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // rmem -> smem -> gmem
         if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.start(ProfilerTag::RmemToGmem);
         int buf_idx = 0;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 8; i++) {
           const uint32_t store_buf_base_addr = store_pipe_addr
-                                    + (warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
-                                    + (buf_idx * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
-          const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * 128);
+                                    + (warpgroup_id * 8 * CONFIG::STORE_PIPE_BUFFER_SIZE)
+                                    + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
+          const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * 64);
 
           // rmem -> smem
           for (int m = 0; m < 2; m++) {
-            const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * 128) + (((lane_id % 16) / 8) * 8 * 128);
+            const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * 64) + (((lane_id % 16) / 8) * 8 * 64);
             const int row = lane_id % 8;
             
-            for (int n = 0; n < 4; n++) {
+            for (int n = 0; n < 2; n++) {
               const int col = (n * 2) + (lane_id / 16);
-              const int swizzle_col = col ^ row;
-              const uint32_t offset = row * 128 + swizzle_col * 16;
+              const int swizzle_col = col ^ ((row & 0b110) >> 1);
+              const uint32_t offset = row * 64 + swizzle_col * 16;
 
-              const int reg_idx = i * 16 + m * 64 + n * 4;
+              const int reg_idx = i * 8 + m * 64 + n * 4;
               asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
                           :: "r"(swizzle_base_addr + offset), "r"(reg[reg_idx]), "r"(reg[reg_idx + 1]), "r"(reg[reg_idx + 2]), "r"(reg[reg_idx + 3]) : "memory");
             }
@@ -738,7 +738,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma
             asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
-                        :: "l"((const void*)&g.c_tmap_2), "r"(offset_n + i * CONFIG::TAIL_STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
+                        :: "l"((const void*)&g.c_tmap), "r"(offset_n + i * CONFIG::STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
           }
 
           // cycle through store pipe buffers
