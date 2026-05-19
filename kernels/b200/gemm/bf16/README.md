@@ -1,4 +1,5 @@
-# Benchmarks
+# Double Accumulate - Cluster Size = 2
+## Benchmarks
 
 | Matrix Size | Kernel (TFLOPS) | cuBLAS (TFLOPS) | % of cuBLAS |
 |-------------|-----------------|-----------------|-------------|
