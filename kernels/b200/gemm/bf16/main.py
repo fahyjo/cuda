@@ -32,7 +32,7 @@ def run_kernel():
     sys.exit(1)
 
 
-@app.function(gpu="B200", timeout=90)
+@app.function(gpu="B200", timeout=180)
 def benchmark():
   print("Booting on B200 ...\n")
   print("Compiling and Running Benchmark ...\n")
@@ -41,7 +41,7 @@ def benchmark():
   run_kernel()
 
 
-@app.function(gpu="B200", timeout=90)
+@app.function(gpu="B200", timeout=180)
 def profile():
   print("Booting on B200 ...\n")
   print("Compiling and Running Profile ...\n")
