@@ -666,13 +666,13 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         task_id = cta_id / 2;
       } else {
-        int buf_idx = 0;
-        for (int i = 0; i < 2; i++) {
-          // tmem -> rmem
-          uint32_t reg[64];
-          for (int m = 0; m < 2; m++) {
-            const int row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
-            const int col = warpgroup_id * CONFIG::BN + i * 128;
+        // tmem -> rmem
+        if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.start(ProfilerTag::TmemToRmem);
+        uint32_t reg[128];
+        for (int m = 0; m < 2; m++) {
+          const int row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
+          for (int n = 0; n < CONFIG::BN / 128; n++) {
+            const int col = warpgroup_id * CONFIG::BN + n * 128;
             const int addr = t_addr + (row << 16) + col;
 
             float tmp[64];
@@ -696,59 +696,57 @@ __global__ void kernel(const __grid_constant__ globals g) {
                         : "r"(addr));
             asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
-            // f32 -> bf16
-            for (int j = 0; j < 32; j++) {
-              nv_bfloat162 packed = __float22bfloat162_rn({tmp[j * 2], tmp[j * 2 + 1]});
-              reg[(m * 32) + j] = *reinterpret_cast<uint32_t*>(&packed);
+            for (int i = 0; i < 32; i ++) {
+              nv_bfloat162 packed = __float22bfloat162_rn({tmp[i * 2], tmp[i * 2 + 1]});
+              reg[(m * 64) + (n * 32) + i] = *reinterpret_cast<uint32_t*>(&packed);
             }
           }
+        }
 
-          // rmem -> smem -> gmem
-          for (int j = 0; j < 2; j++) {
-            const uint32_t store_buf_base_addr = store_pipe_addr
-                                      + (warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
-                                      + ((buf_idx + j) * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
-            const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * 128);
+        // rmem -> smem -> gmem
+        if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.start(ProfilerTag::RmemToGmem);
+        int buf_idx = 0;
+        for (int i = 0; i < 4; i++) {
+          const uint32_t store_buf_base_addr = store_pipe_addr
+                                    + (warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
+                                    + (buf_idx * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
+          const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * 128);
 
-            for (int m = 0; m < 2; m++) {
-              const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * 128) + (((lane_id % 16) / 8) * 8 * 128);
-              const int row = lane_id % 8;
+          // rmem -> smem
+          for (int m = 0; m < 2; m++) {
+            const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * 128) + (((lane_id % 16) / 8) * 8 * 128);
+            const int row = lane_id % 8;
+            
+            for (int n = 0; n < 4; n++) {
+              const int col = (n * 2) + (lane_id / 16);
+              const int swizzle_col = col ^ row;
+              const uint32_t offset = row * 128 + swizzle_col * 16;
 
-              for (int n = 0; n < 4; n++) {
-                const int col = (n * 2) + (lane_id / 16);
-                const int swizzle_col = col ^ row;
-                const uint32_t offset = row * 128 + swizzle_col * 16;
-
-                const int reg_idx = j * 16 + m * 32 + n * 4;
-                asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
-                            :: "r"(swizzle_base_addr + offset), "r"(reg[reg_idx]), "r"(reg[reg_idx + 1]), "r"(reg[reg_idx + 2]), "r"(reg[reg_idx + 3]) : "memory");
-              }
+              const int reg_idx = i * 16 + m * 64 + n * 4;
+              asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
+                          :: "r"(swizzle_base_addr + offset), "r"(reg[reg_idx]), "r"(reg[reg_idx + 1]), "r"(reg[reg_idx + 2]), "r"(reg[reg_idx + 3]) : "memory");
             }
           }
 
           // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
           asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
 
+          // smem -> gmem
           if (store_warp_id == 0 && elect_thread()) {
             // guarantee all stmatrix operations are visible to async proxy
             asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
 
-            for (int j = 0; j < 2; j++) {
-              const uint32_t store_buf_base_addr = store_pipe_addr
-                                      + (warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
-                                      + ((buf_idx + j) * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
-              // issue tma
-              asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
-                          :: "l"((const void*)&g.c_tmap_2), "r"(offset_n + ((2 * i) + j) * CONFIG::TAIL_STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
-
-              // commit tma
-              asm volatile("cp.async.bulk.commit_group;\n");
-            }
+            // issue tma
+            asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
+                        :: "l"((const void*)&g.c_tmap_2), "r"(offset_n + i * CONFIG::TAIL_STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
           }
 
           // cycle through store pipe buffers
-          buf_idx += 2;
+          buf_idx += 1;
         }
+
+        // commit tma
+        asm volatile("cp.async.bulk.commit_group;\n");
 
         // wait for all committed tma groups to complete
         asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
@@ -1301,8 +1299,8 @@ int main() {
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(16384, 16384, 16384);
   } else {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
-    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(1024, 1024, 1024);
-    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(2048, 2048, 2048);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(1024, 1024, 1024);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(2048, 2048, 2048);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(4096, 4096, 4096);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(4096, 4096, 4096);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(8192, 8192, 8192);
