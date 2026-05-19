@@ -190,8 +190,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
   // set up smem
   extern __shared__ __align__(1024) char __smem[];
-  const uint32_t load_pipe_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__smem));
-  const uint32_t store_pipe_addr = load_pipe_addr + (CONFIG::LOAD_PIPE_DEPTH * CONFIG::LOAD_PIPE_BUFFER_SIZE);
+  const uint32_t store_pipe_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__smem));
+  const uint32_t load_pipe_addr = store_pipe_addr + (CONFIG::STORE_WARPGROUPS * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE);
 
   // set up mbarriers
   __shared__ __align__(8) uint64_t __mbars[CONFIG::LOAD_PIPE_MBARRIERS + CONFIG::COMPUTE_PIPE_MBARRIERS + CONFIG::SCHEDULER_MBARRIERS];
@@ -1178,12 +1178,12 @@ int main() {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
     // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(1024, 1024, 1024);
     // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(2048, 2048, 2048);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(4096, 4096, 4096);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(4096, 4096, 4096);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(8192, 8192, 8192);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(8192, 8192, 8192);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(16384, 16384, 16384);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(16384, 16384, 16384);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(1024, 1024, 1024);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(4096, 4096, 4096);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(8192, 8192, 8192);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(8192, 8192, 8192);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(16384, 16384, 16384);
+    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(16384, 16384, 16384);
   }
   
   return 0;
