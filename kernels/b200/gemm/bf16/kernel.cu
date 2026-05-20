@@ -1232,7 +1232,7 @@ void benchmark(int M, int N, int K) {
   LaunchConfig<true, false> launch_config(grid, block, CONFIG::SMEM_SIZE, stream, CONFIG::CLUSTER_SIZE);
 
   // iters
-  constexpr int warmup_iters = 500;
+  constexpr int warmup_iters = 20;
   constexpr int benchmark_iters = 100;
 
   // warmup
