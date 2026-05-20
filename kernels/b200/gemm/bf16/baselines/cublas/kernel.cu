@@ -25,7 +25,7 @@
     } while(0)
 
 
-static constexpr int WARMUP_ITERS = 10;
+static constexpr int WARMUP_ITERS = 20;
 static constexpr int BENCHMARK_ITERS = 100;
 
 __host__
@@ -191,9 +191,14 @@ int main() {
   std::cout << "cuBLAS B200 BF16 GEMM Benchmark" << std::endl << std::endl;
 
   benchmark(1024, 1024, 1024);
+  benchmark(1024, 1024, 1024);
+  benchmark(2048, 2048, 2048);
   benchmark(2048, 2048, 2048);
   benchmark(4096, 4096, 4096);
+  benchmark(4096, 4096, 4096);
   benchmark(8192, 8192, 8192);
+  benchmark(8192, 8192, 8192);
+  benchmark(16384, 16384, 16384);
   benchmark(16384, 16384, 16384);
 
   return 0;
