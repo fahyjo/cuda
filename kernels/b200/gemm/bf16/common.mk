@@ -1,4 +1,4 @@
-.PHONY: bench clean run ptx sass
+.PHONY: bench run ncu ptx sass clean
 
 SRC ?= NOT_SET
 OUT ?= NOT_SET
@@ -22,6 +22,9 @@ bin: $(SRC)
 
 run: bin
 	$(CMD)
+
+ncu: bin
+	ncu --replay-mode kernel --set full -f --export ./$(OUT).ncu-rep $(CMD)
 
 ptx: $(SRC)
 	@mkdir -p $(dir $(OUT))

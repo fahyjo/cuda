@@ -1141,7 +1141,7 @@ static inline void process_profile(uint64_t* d_out, size_t count, const std::str
 //   }
 // }
 
-template<typename CONFIG>
+template<typename CONFIG, bool NCU>
 __host__
 void benchmark(int M, int N, int K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
@@ -1232,8 +1232,8 @@ void benchmark(int M, int N, int K) {
   LaunchConfig<true, false> launch_config(grid, block, CONFIG::SMEM_SIZE, stream, CONFIG::CLUSTER_SIZE);
 
   // iters
-  constexpr int warmup_iters = 20;
-  constexpr int benchmark_iters = 100;
+  constexpr int warmup_iters = NCU ? 0 : 10;
+  constexpr int benchmark_iters = NCU ? 1 : 100;
 
   // warmup
   for (int i = 0; i < warmup_iters; i++) {
@@ -1286,6 +1286,7 @@ void benchmark(int M, int N, int K) {
 __host__
 int main() {
   constexpr bool is_profile = false;
+  constexpr bool ncu = false;
 
   if constexpr (is_profile) {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
@@ -1296,20 +1297,20 @@ int main() {
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(16384, 16384, 16384);
   } else {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(1024, 1024, 1024);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(1024, 1024, 1024);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(1024, 1024, 1024);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(1024, 1024, 1024);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(2048, 2048, 2048);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(2048, 2048, 2048);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(2048, 2048, 2048);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(2048, 2048, 2048);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(4096, 4096, 4096);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(4096, 4096, 4096);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(4096, 4096, 4096);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(4096, 4096, 4096);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(8192, 8192, 8192);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(8192, 8192, 8192);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(8192, 8192, 8192);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(8192, 8192, 8192);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(16384, 16384, 16384);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(16384, 16384, 16384);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(16384, 16384, 16384);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(16384, 16384, 16384);
   }
   
   return 0;

@@ -787,7 +787,7 @@ static inline void check_correctness(T const* d_out, T const* d_out_ref, size_t 
     std::cout << "err max:  " << std::setw(12) << err_max << std::endl << std::endl;
 }
 
-template<typename CONFIG>
+template<typename CONFIG, bool NCU>
 __host__
 void benchmark(int M, int N, int K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
@@ -875,8 +875,8 @@ void benchmark(int M, int N, int K) {
   LaunchConfig<true, false> launch_config(grid, block, smem_size, stream, CLUSTER_SIZE);
 
   // iters
-  constexpr int warmup_iters = 20;
-  constexpr int benchmark_iters = 100;
+  constexpr int warmup_iters = NCU ? 0 : 10;
+  constexpr int benchmark_iters = NCU ? 1 : 100;
 
   // warmup
   for (int i = 0; i < warmup_iters; i++) {
@@ -929,21 +929,23 @@ void benchmark(int M, int N, int K) {
 
 __host__
 int main() {
+  constexpr bool ncu = false;
+
   // BM, BN, BK, TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(1024, 1024, 1024);
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(1024, 1024, 1024);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(1024, 1024, 1024);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(1024, 1024, 1024);
 
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(2048, 2048, 2048);
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(2048, 2048, 2048);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(2048, 2048, 2048);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(2048, 2048, 2048);
 
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(4096, 4096, 4096);
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(4096, 4096, 4096);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(4096, 4096, 4096);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(4096, 4096, 4096);
 
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(8192, 8192, 8192);
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(8192, 8192, 8192);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(8192, 8192, 8192);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(8192, 8192, 8192);
 
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(16384, 16384, 16384);
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>>(16384, 16384, 16384);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(16384, 16384, 16384);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(16384, 16384, 16384);
 
   return 0;
 }
