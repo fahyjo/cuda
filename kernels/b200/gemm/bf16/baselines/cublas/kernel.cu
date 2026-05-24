@@ -192,12 +192,16 @@ int main() {
 
   benchmark(1024, 1024, 1024);
   benchmark(1024, 1024, 1024);
+
   benchmark(2048, 2048, 2048);
   benchmark(2048, 2048, 2048);
+
   benchmark(4096, 4096, 4096);
   benchmark(4096, 4096, 4096);
+
   benchmark(8192, 8192, 8192);
   benchmark(8192, 8192, 8192);
+
   benchmark(16384, 16384, 16384);
   benchmark(16384, 16384, 16384);
 

@@ -1296,12 +1296,18 @@ int main() {
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(16384, 16384, 16384);
   } else {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
-    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(1024, 1024, 1024);
-    // benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>>(2048, 2048, 2048);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(1024, 1024, 1024);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(1024, 1024, 1024);
+
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(2048, 2048, 2048);
+    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(2048, 2048, 2048);
+
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(4096, 4096, 4096);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(4096, 4096, 4096);
+
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(8192, 8192, 8192);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(8192, 8192, 8192);
+
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(16384, 16384, 16384);
     benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>>(16384, 16384, 16384);
   }
