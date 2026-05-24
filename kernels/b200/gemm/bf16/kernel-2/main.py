@@ -4,9 +4,9 @@ import sys
 import gzip
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent.parent
 LOCAL_DIR = Path.cwd()
-REMOTE_DIR = "/root"
+REMOTE_DIR = "/code"
 
 
 image = (
@@ -14,6 +14,7 @@ image = (
   .entrypoint([])
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
+  .add_local_file("../common.mk", f"/common.mk")
   .add_local_dir(f"{REPO_ROOT}/benchmark/profile", f"{REMOTE_DIR}/benchmark/profile")
 )
 app = modal.App(name="b200-gemm-bf16", image=image)
