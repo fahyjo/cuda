@@ -11,6 +11,12 @@
 #include "trace.h"
 
 
+static constexpr int WARP_SIZE = 32;
+static constexpr int WARPGROUP_SIZE = WARP_SIZE * 4;
+static constexpr int CTA_SIZE = WARP_SIZE * 12;
+static constexpr int CLUSTER_SIZE = 2;
+
+
 #define CHECK_CUDA(call) \
     do { \
         cudaError_t err = call; \
@@ -36,78 +42,52 @@
     } while(0)
 
 
-template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _MMA_K, int _LOAD_PIPE_DEPTH, int _COMPUTE_PIPE_DEPTH, int _STORE_PIPE_DEPTH, bool _PROFILE, uint32_t _TAIL_STORE_TMA_K, uint32_t _TAIL_STORE_PIPE_DEPTH>
+template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _TAIL_STORE_TMA_K, uint32_t _MMA_K, int _LOAD_PIPE_DEPTH, int _STORE_PIPE_DEPTH, int _TAIL_STORE_PIPE_DEPTH, bool _PROFILE>
 struct config {
   // run type
   static constexpr bool PROFILE = _PROFILE;
 
-  // launch config
-  static constexpr int WARP_SIZE = 32;
-  static constexpr int WARPGROUP_SIZE = WARP_SIZE * 4;
-  static constexpr int CTA_SIZE = WARP_SIZE * 12;
-  static constexpr int NUM_CLUSTERS = 74;
-  static constexpr int CLUSTER_SIZE = 2 ;
-
-  // task size
-  static constexpr int TASK_SIZE = 4 * _BM * _BN;
-
-  // output tile in C dims
+  // output D tile dims
   static constexpr uint32_t BM = _BM;
   static constexpr uint32_t BN = _BN;
   static constexpr uint32_t BK = _BK;
 
-  // load tma swizzle dim
+  // tma swizzle dims
   static constexpr uint32_t LOAD_TMA_K = _LOAD_TMA_K;
-
-  // store tma swizzle dim
   static constexpr uint32_t STORE_TMA_K = _STORE_TMA_K;
   static constexpr uint32_t TAIL_STORE_TMA_K = _TAIL_STORE_TMA_K;
 
   // mma shared dim
   static constexpr uint32_t MMA_K = _MMA_K;
 
-  // load pipeline depth
+  // load pipe
   static constexpr int LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
-
-  // num load pipeline mbarriers
   static constexpr int LOAD_PIPE_MBARRIERS = _LOAD_PIPE_DEPTH * 2;
 
-  // load pipeline buffer size
   static constexpr uint32_t A_PARTITION_SIZE = _BM * _LOAD_TMA_K * sizeof(nv_bfloat16);
   static constexpr uint32_t B_PARTITION_SIZE = (_BN / 2) * _LOAD_TMA_K * sizeof(nv_bfloat16);
   static constexpr uint32_t LOAD_PIPE_BUFFER_SIZE = A_PARTITION_SIZE + 2 * B_PARTITION_SIZE;
 
-  // compute pipeline depth
-  static constexpr int COMPUTE_PIPE_DEPTH = _COMPUTE_PIPE_DEPTH;
+  // compute pipe
+  static constexpr int COMPUTE_PIPE_DEPTH = 2;
+  static constexpr int COMPUTE_PIPE_MBARRIERS = COMPUTE_PIPE_DEPTH * 2;
 
-  // num compute pipeline mbarriers
-  static constexpr int COMPUTE_PIPE_MBARRIERS = _COMPUTE_PIPE_DEPTH * 2;
-
-  // store pipeline depth
+  // store pipe
+  static constexpr int STORE_WARPGROUPS = 2;
   static constexpr int STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
   static constexpr int TAIL_STORE_PIPE_DEPTH = _TAIL_STORE_PIPE_DEPTH;
 
-  // store pipeline buffer size
-  static constexpr int STORE_PIPE_BUFFER_SIZE = _BM * _STORE_TMA_K * sizeof(nv_bfloat16);
-  static constexpr int TAIL_STORE_PIPE_BUFFER_SIZE = _BM * _TAIL_STORE_TMA_K * sizeof(nv_bfloat16);
+  static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = _BM * _STORE_TMA_K * sizeof(nv_bfloat16);
+  static constexpr uint32_t TAIL_STORE_PIPE_BUFFER_SIZE = _BM * _TAIL_STORE_TMA_K * sizeof(nv_bfloat16);
 
-  // num store warpgroups
-  static constexpr int STORE_WARPGROUPS = 2;
-
-  // cta smem size
-  static constexpr int SMEM_SIZE = LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE + STORE_WARPGROUPS * STORE_PIPE_DEPTH * STORE_PIPE_BUFFER_SIZE;
-
-  // scheduler mbarriers
   static constexpr int SCHEDULER_MBARRIERS = 3;
 };
 
 struct globals {
   CUtensorMap a_tmap;
   CUtensorMap b_tmap;
-  CUtensorMap c_tmap;
-  CUtensorMap c_tmap_2;
-
-  nv_bfloat16* C_ptr;
+  CUtensorMap d_tmap;
+  CUtensorMap d_tmap2;
 
   uint64_t* profiler_ptr;
 
@@ -164,15 +144,45 @@ void clc_is_canceled(uint32_t response_addr, uint32_t &is_valid, uint32_t &cta_i
 }
 
 __device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords(uint32_t task_id) {
+  uint32_t m = task_id;
+  m &= 0x55555555;
+  m = (m | (m >> 1)) & 0x33333333;
+  m = (m | (m >> 2)) & 0x0f0f0f0f;
+  m = (m | (m >> 4)) & 0x00ff00ff;
+  m = (m | (m >> 8)) & 0x0000ffff;
+
+  uint32_t n = task_id >> 1;
+  n &= 0x55555555;
+  n = (n | (n >> 1)) & 0x33333333;
+  n = (n | (n >> 2)) & 0x0f0f0f0f;
+  n = (n | (n >> 4)) & 0x00ff00ff;
+  n = (n | (n >> 8)) & 0x0000ffff;
+
+  return {m, n};
+}
+
+__device__ __forceinline__
 uint64_t encode_desc(uint64_t desc) {
   return (desc & 0x3'FFFFULL) >> 4ULL;
 }
 
+template<uint32_t TMA_K>
+__device__ __forceinline__
+uint64_t make_desc(uint32_t addr) {
+  constexpr uint64_t SBO = 8 * TMA_K * sizeof(nv_bfloat16);
+  return encode_desc((uint64_t) addr)
+        | (encode_desc(SBO) << 32ULL)
+        | (1ULL << 46ULL)
+        | (2ULL << 61ULL);
+}
+
 template<typename CONFIG>
-__launch_bounds__(CONFIG::CTA_SIZE, 1)
-__global__ void kernel(const __grid_constant__ globals g) {
+__launch_bounds__(CTA_SIZE, 1)
+__global__
+void kernel(const __grid_constant__ globals g) {
   // initialize profiler
-  Profiler<CONFIG::WARP_SIZE> profiler;
+  Profiler<WARP_SIZE> profiler;
   if constexpr (CONFIG::PROFILE) {
     if (elect_thread()) {
       profiler.init(g.profiler_ptr);
@@ -180,9 +190,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   }
 
-  const int warpgroup_id = threadIdx.x / CONFIG::WARPGROUP_SIZE;
-  const int warp_id = threadIdx.x / CONFIG::WARP_SIZE;
-  const int lane_id = threadIdx.x % CONFIG::WARP_SIZE;
+  const int warpgroup_id = threadIdx.x / WARPGROUP_SIZE;
+  const int warp_id = threadIdx.x / WARP_SIZE;
+  const int lane_id = threadIdx.x % WARP_SIZE;
 
   const int grid_k = g.K / CONFIG::BK;
 
@@ -244,11 +254,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const uint32_t try_cancel_mbar_addr = curr_task_mbar_addr + 8;
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(try_cancel_mbar_addr), "r"(1));
 
-    // cta 0 scheduler, load, compute warps and store warpgroups send is_canceled completion signal to cta 0
-    // cta 1 load warp and store warpgroups send is_canceled completion signal to cta 0
-    const uint32_t is_canceled_mbar_addr = try_cancel_mbar_addr + 8;
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(is_canceled_mbar_addr), "r"(9));
-
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
 
@@ -269,44 +274,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
   // read tmem address
   const uint32_t t_addr = tmem_addr[0];
 
-  // map task_id to coordinates (task = 2BM * 2BN)
-  auto compute_task_coords = [&](int task_id) -> std::tuple<uint32_t, uint32_t> {
-    uint32_t m = task_id;
-    m &= 0x55555555;
-    m = (m | (m >> 1)) & 0x33333333;
-    m = (m | (m >> 2)) & 0x0f0f0f0f;
-    m = (m | (m >> 4)) & 0x00ff00ff;
-    m = (m | (m >> 8)) & 0x0000ffff;
-
-    uint32_t n = task_id >> 1;
-    n &= 0x55555555;
-    n = (n | (n >> 1)) & 0x33333333;
-    n = (n | (n >> 2)) & 0x0f0f0f0f;
-    n = (n | (n >> 4)) & 0x00ff00ff;
-    n = (n | (n >> 8)) & 0x0000ffff;
-
-    return {m, n};
-  };
-
-  // matrix multiplicand descriptor
-  auto make_desc = [](uint32_t addr) -> uint64_t {
-    constexpr uint64_t SBO = 8 * CONFIG::LOAD_TMA_K * sizeof(nv_bfloat16);
-    return encode_desc((uint64_t) addr)
-          | (encode_desc(SBO) << 32ULL)
-          | (1ULL << 46ULL)
-          | (2ULL << 61ULL);
-  };
-
-  if (warpgroup_id == 2) {
+  if (warpgroup_id == 0) {
     // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
 
-    if (warp_id == 8 && elect_thread()) {
-      int task_id = cluster_id;
-      uint32_t try_cancel_phase = 0;
-
-      int buf_idx = 0;
-      uint32_t mma_phase = 1;
+    if (warp_id == 0 && elect_thread()) {
+      uint32_t task_id = cluster_id;
+      uint32_t bitfield = 0xFFFF0000;
+      uint32_t buf_idx = 0;
 
       while(true) {
         const auto [task_m, task_n] = compute_task_coords(task_id);
@@ -314,11 +289,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
         const int offset_n_1 = (task_n * 2 * CONFIG::BN) + (cta_rank * (CONFIG::BN / 2));
         const int offset_n_2 = offset_n_1 + CONFIG::BN;
 
-        for (int k_iter = 0; k_iter < grid_k; k_iter++) {
+        for (int iter_k = 0; iter_k < grid_k; iter_k++) {
           // wait on mma mbarrier
           if constexpr (CONFIG::PROFILE) profiler.start(ProfilerTag::MMAWait);
           const uint32_t mma_mbar_addr = load_pipe_mbar_addr + (buf_idx * 16) + 8;
-          mbarrier_try_wait(mma_mbar_addr, mma_phase);
+          mbarrier_try_wait(mma_mbar_addr, (bitfield >> 16) & 0x1);
           if constexpr (CONFIG::PROFILE) profiler.stop();
 
           // cta 0 and cta 1 execute arrive / expect-tx operation on cta 0 tma mbarrier
@@ -330,20 +305,20 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // issue tmas
           // cta 0 and cta 1 execute complete-tx operation on cta 0 tma mbarrier
           const uint32_t a_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
-          const uint32_t b_1_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE;
-          const uint32_t b_2_partition_addr = b_1_partition_addr + CONFIG::B_PARTITION_SIZE;
+          const uint32_t b1_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE;
+          const uint32_t b2_partition_addr = b1_partition_addr + CONFIG::B_PARTITION_SIZE;
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(a_partition_addr), "l"((const void*)&g.a_tmap), "r"(0), "r"(offset_m), "r"(k_iter), "r"(tma_mbar_addr) : "memory");
+                      :: "r"(a_partition_addr), "l"((const void*)&g.a_tmap), "r"(0), "r"(offset_m), "r"(iter_k), "r"(tma_mbar_addr) : "memory");
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(b_1_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n_1), "r"(k_iter), "r"(tma_mbar_addr) : "memory");
+                      :: "r"(b1_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n_1), "r"(iter_k), "r"(tma_mbar_addr) : "memory");
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(b_2_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n_2), "r"(k_iter), "r"(tma_mbar_addr) : "memory");
+                      :: "r"(b2_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n_2), "r"(iter_k), "r"(tma_mbar_addr) : "memory");
           if constexpr (CONFIG::PROFILE) profiler.stop();
 
           // flip mma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
           if (buf_idx == 0) {
-            mma_phase ^= 1;
+            bitfield ^= (0x1 << 16);
           }
         }
 
@@ -354,8 +329,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // wait on try_cancel mbarrier
         if constexpr (CONFIG::PROFILE) profiler.start(ProfilerTag::NextTaskWait);
         const uint32_t try_cancel_mbar_addr = scheduler_mbar_addr + 8;
-        mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
-        try_cancel_phase ^= 1;
+        mbarrier_try_wait(try_cancel_mbar_addr, bitfield & 0x1);
+        bitfield ^= 0x1;
 
         // issue is_canceled
         uint32_t is_valid, cta_id;
@@ -368,7 +343,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
         task_id = cta_id / 2;
       }
-    } else if (cta_rank == 0 && (warp_id == 9 || warp_id == 10) && elect_thread()) {
+    } else if (cta_rank == 0 && (warp_id == 1 || warp_id == 2) && elect_thread()) {
       // instruction descriptor
       const uint32_t i_desc = (1U << 4U)
                             | (1U << 7U)
@@ -376,28 +351,25 @@ __global__ void kernel(const __grid_constant__ globals g) {
                             | (CONFIG::BN >> 3U << 17U)
                             | ((CONFIG::BM * 2) >> 4U << 24U);
 
-      const int compute_warp_id = warp_id == 9 ? 0 : 1;
+      const int compute_warp_id = warp_id - 1;
       const uint32_t tmem_dst = t_addr + compute_warp_id * CONFIG::BN;
 
-      uint32_t try_cancel_phase = 0;
-      
-      int buf_idx = 0;
-      uint32_t tma_phase = 0;
-      uint32_t store_phase = 1;
+      uint32_t bitfield = 0xFFFF0000;
+      uint32_t buf_idx = 0;
       
       while(true) {
         // wait on store mbarrier
         if constexpr (CONFIG::PROFILE) profiler.start(ProfilerTag::StoreWait);
         const uint32_t store_mbar_addr = compute_pipe_mbar_addr + (compute_warp_id * 16) + 8;
-        mbarrier_try_wait(store_mbar_addr, store_phase);
-        store_phase ^= 1;
+        mbarrier_try_wait(store_mbar_addr, (bitfield >> 16) & 0x1);
+        bitfield ^= (0x1 << 16);
         if constexpr (CONFIG::PROFILE) profiler.stop();
 
-        for (int k_iter = 0; k_iter < grid_k; k_iter++) {
+        for (int iter_k = 0; iter_k < grid_k; iter_k++) {
           // wait on tma mbarrier
           if constexpr (CONFIG::PROFILE) profiler.start(ProfilerTag::TMAWait);
           const uint32_t tma_mbar_addr = load_pipe_mbar_addr + (buf_idx * 16);
-          mbarrier_try_wait(tma_mbar_addr, tma_phase);
+          mbarrier_try_wait(tma_mbar_addr, (bitfield >> 1) & 0x1);
           if constexpr (CONFIG::PROFILE) profiler.stop();
 
           // issue mma
@@ -405,10 +377,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t a_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
           const uint32_t b_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE + (compute_warp_id * CONFIG::B_PARTITION_SIZE);
 
-          // k1_iter iterates across contiguous (BM * LOAD_TMA_K) / (BN / 2 * LOAD_TMA_K) chunks in smem
-          // k2_iter iterates across non-contiguous (BM * MMA_K) / (BN / 2 * MMA_K) sized chunks
+          // iter_k1 iterates across contiguous (BM * LOAD_TMA_K) / (BN / 2 * LOAD_TMA_K) chunks in smem
+          // iter_k2 iterates across non-contiguous (BM * MMA_K) / (BN / 2 * MMA_K) sized chunks
           // within each contiguous (BM * LOAD_TMA_K) / (BN / 2 * LOAD_TMA_K) chunk
-          // manually unroll k1_iter = 0 iteration to disable acc
+          // manually unroll iter_k1 = 0 iteration to disable acc
           {
             asm volatile(
               "{\n\t"
@@ -416,12 +388,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
               "setp.ne.b32 p, %4, 0;\n\t"
               "tcgen05.mma.cta_group::2.kind::f16 [%0], %1, %2, %3, p;\n\t"
               "}\n\t"
-              :: "r"(tmem_dst), "l"(make_desc(a_partition_addr)), "l"(make_desc(b_partition_addr)), "r"(i_desc), "r"(k_iter)
+              :: "r"(tmem_dst), "l"(make_desc<CONFIG::LOAD_TMA_K>(a_partition_addr)), "l"(make_desc<CONFIG::LOAD_TMA_K>(b_partition_addr)), "r"(i_desc), "r"(iter_k)
             );
 
-            for (int k2_iter = 1; k2_iter < CONFIG::LOAD_TMA_K / CONFIG::MMA_K; k2_iter++) {
-              const uint64_t a_desc = make_desc(a_partition_addr + (k2_iter * CONFIG::MMA_K * sizeof(nv_bfloat16)));
-              const uint64_t b_desc = make_desc(b_partition_addr + (k2_iter * CONFIG::MMA_K * sizeof(nv_bfloat16)));
+            for (int iter_k2 = 1; iter_k2 < CONFIG::LOAD_TMA_K / CONFIG::MMA_K; iter_k2++) {
+              const uint64_t a_desc = make_desc<CONFIG::LOAD_TMA_K>(a_partition_addr + (iter_k2 * CONFIG::MMA_K * sizeof(nv_bfloat16)));
+              const uint64_t b_desc = make_desc<CONFIG::LOAD_TMA_K>(b_partition_addr + (iter_k2 * CONFIG::MMA_K * sizeof(nv_bfloat16)));
               asm volatile(
                 "{\n\t"
                 ".reg .pred p;\n\t"
@@ -432,14 +404,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
               );
             }
           }
-          for (int k1_iter = 1; k1_iter < CONFIG::BK / CONFIG::LOAD_TMA_K; k1_iter++) {
-            for (int k2_iter = 0; k2_iter < CONFIG::LOAD_TMA_K / CONFIG::MMA_K; k2_iter++) {
-              const uint64_t a_desc = make_desc(a_partition_addr
-                                        + (k1_iter * CONFIG::BM * CONFIG::LOAD_TMA_K * sizeof(nv_bfloat16))
-                                        + (k2_iter * CONFIG::MMA_K * sizeof(nv_bfloat16)));
-              const uint64_t b_desc = make_desc(b_partition_addr
-                                        + (k1_iter * (CONFIG::BN / 2) * CONFIG::LOAD_TMA_K * sizeof(nv_bfloat16))
-                                        + (k2_iter * CONFIG::MMA_K * sizeof(nv_bfloat16)));
+          for (int iter_k1 = 1; iter_k1 < CONFIG::BK / CONFIG::LOAD_TMA_K; iter_k1++) {
+            for (int iter_k2 = 0; iter_k2 < CONFIG::LOAD_TMA_K / CONFIG::MMA_K; iter_k2++) {
+              const uint64_t a_desc = make_desc<CONFIG::LOAD_TMA_K>(a_partition_addr
+                                        + (iter_k1 * CONFIG::BM * CONFIG::LOAD_TMA_K * sizeof(nv_bfloat16))
+                                        + (iter_k2 * CONFIG::MMA_K * sizeof(nv_bfloat16)));
+              const uint64_t b_desc = make_desc<CONFIG::LOAD_TMA_K>(b_partition_addr
+                                        + (iter_k1 * (CONFIG::BN / 2) * CONFIG::LOAD_TMA_K * sizeof(nv_bfloat16))
+                                        + (iter_k2 * CONFIG::MMA_K * sizeof(nv_bfloat16)));
               asm volatile(
                 "{\n\t"
                 ".reg .pred p;\n\t"
@@ -462,7 +434,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // flip tma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
           if (buf_idx == 0) {
-            tma_phase ^= 1;
+            bitfield ^= (0x1 << 1);
           }
         }
 
@@ -475,8 +447,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // wait on try_cancel mbarrier
         if constexpr (CONFIG::PROFILE) profiler.start(ProfilerTag::NextTaskWait);
         const uint32_t try_cancel_mbar_addr = scheduler_mbar_addr + 8;
-        mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
-        try_cancel_phase ^= 1;
+        mbarrier_try_wait(try_cancel_mbar_addr, bitfield & 0x1);
+        bitfield ^= 0x1;
 
         // issue is_canceled
         uint32_t is_valid, cta_id;
@@ -488,16 +460,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
           break;
         }
       }
-    } else if (cta_rank == 0 && warp_id == 11 && elect_thread()) {
-      uint32_t curr_task_phase = 0;
-      uint32_t try_cancel_phase = 0;
+    } else if (cta_rank == 0 && warp_id == 3 && elect_thread()) {
+      uint32_t bitfield = 0x11110000;
 
       while (true) {
         // wait on curr_task mbarrier
         if constexpr (CONFIG::PROFILE) profiler.start(ProfilerTag::CurrTaskWait);
         const uint32_t curr_task_mbar_addr = scheduler_mbar_addr;
-        mbarrier_try_wait(curr_task_mbar_addr, curr_task_phase);
-        curr_task_phase ^= 1;
+        mbarrier_try_wait(curr_task_mbar_addr, (bitfield >> 1) & 0x1);
+        bitfield ^= (0x1 << 1);
         if constexpr (CONFIG::PROFILE) profiler.stop();
 
         // cta 0 executes arrive and expect-tx operations on cta 0 and cta 1 try_cancel mbarrier
@@ -514,8 +485,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
                     :: "r"(try_cancel_resp_addr), "r"(try_cancel_mbar_addr) : "memory");
 
         // wait on try_cancel mbarrier
-        mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
-        try_cancel_phase ^= 1;
+        mbarrier_try_wait(try_cancel_mbar_addr, bitfield & 0x1);
+        bitfield ^= 0x1;
 
         // issue is_canceled
         uint32_t is_valid, cta_id;
@@ -531,21 +502,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
   } else {
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(208));
+
+    const int store_warpgroup_id = warpgroup_id - 1;
     const int store_warp_id = warp_id % 4;
 
-    int task_id = cluster_id;
-    uint32_t compute_phase = 0;
-    uint32_t try_cancel_phase = 0;
+    uint32_t task_id = cluster_id;
+    uint32_t bitfield = 0x11110000;
     
     while(true) {
       const auto [task_m, task_n] = compute_task_coords(task_id);
-      const int offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
-      const int offset_n = (task_n * 2 * CONFIG::BN) + (warpgroup_id * CONFIG::BN);
+      const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
+      const uint32_t offset_n = (task_n * 2 * CONFIG::BN) + (store_warpgroup_id * CONFIG::BN);
 
       // wait on try_cancel mbarrier
       const uint32_t try_cancel_mbar_addr = scheduler_mbar_addr + 8;
-      mbarrier_try_wait(try_cancel_mbar_addr, try_cancel_phase);
-      try_cancel_phase ^= 1;
+      mbarrier_try_wait(try_cancel_mbar_addr, bitfield & 0x1);
+      bitfield ^= 0x1;
 
       // issue is_canceled
       uint32_t is_valid, cta_id;
@@ -553,9 +525,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
       // wait on compute mbarrier
       if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.start(ProfilerTag::ComputeWait);
-      const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (warpgroup_id * 16);
-      mbarrier_try_wait(compute_mbar_addr, compute_phase);
-      compute_phase ^= 1;
+      const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (store_warpgroup_id * 16);
+      mbarrier_try_wait(compute_mbar_addr, (bitfield >> 1) & 0x1);
+      bitfield ^= (0x1 << 1);
       if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.stop();
 
       // ensure all subsequent async tcgen05 memory operations are ordered after all prior async tcgen05 memory operations
@@ -567,10 +539,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
         if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.start(ProfilerTag::TmemToRmem);
         uint32_t reg[128];
         for (int m = 0; m < 2; m++) {
-          const int row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
+          const uint32_t row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
           for (int n = 0; n < CONFIG::BN / 128; n++) {
-            const int col = warpgroup_id * CONFIG::BN + n * 128;
-            const int addr = t_addr + (row << 16) + col;
+            const uint32_t col = store_warpgroup_id * CONFIG::BN + n * 128;
+            const uint32_t addr = t_addr + (row << 16) + col;
 
             float tmp[64];
             asm volatile("tcgen05.ld.sync.aligned.16x256b.x16.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
@@ -601,7 +573,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
 
         // guarantee tmem is completely drained before signaling that it is safe to accumulate into tmem
-        asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
+        asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
         
         // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
         if (store_warp_id == 0 && elect_thread()) {
@@ -612,35 +584,35 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // rmem -> smem -> gmem
         if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.start(ProfilerTag::RmemToGmem);
-        int buf_idx = 0;
+        uint32_t buf_idx = 0;
         for (int i = 0; i < CONFIG::BN / CONFIG::STORE_TMA_K; i++) {
           // wait until there is only one open, committed tma group
           asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(1) : "memory");
-          asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
+          asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
           const uint32_t store_buf_base_addr = store_pipe_addr
-                                    + (warpgroup_id * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE)
+                                    + (store_warpgroup_id * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE)
                                     + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
           const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * 64);
 
           // rmem -> smem
           for (int m = 0; m < 2; m++) {
             const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * 64) + (((lane_id % 16) / 8) * 8 * 64);
-            const int row = lane_id % 8;
+            const uint32_t row = lane_id % 8;
             
             for (int n = 0; n < 2; n++) {
-              const int col = (n * 2) + (lane_id / 16);
-              const int swizzle_col = col ^ ((row & 0b110) >> 1);
+              const uint32_t col = (n * 2) + (lane_id / 16);
+              const uint32_t swizzle_col = col ^ ((row & 0b110) >> 1);
               const uint32_t offset = row * 64 + swizzle_col * 16;
 
-              const int reg_idx = i * 8 + m * 64 + n * 4;
+              const uint32_t reg_idx = i * 8 + m * 64 + n * 4;
               asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
                           :: "r"(swizzle_base_addr + offset), "r"(reg[reg_idx]), "r"(reg[reg_idx + 1]), "r"(reg[reg_idx + 2]), "r"(reg[reg_idx + 3]) : "memory");
             }
           }
 
           // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
-          asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
+          asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
           // smem -> gmem
           if (store_warp_id == 0 && elect_thread()) {
@@ -649,7 +621,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma
             asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
-                        :: "l"((const void*)&g.c_tmap), "r"(offset_n + i * CONFIG::STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
+                        :: "l"((const void*)&g.d_tmap), "r"(offset_n + i * CONFIG::STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
             
             // commit tma
             asm volatile("cp.async.bulk.commit_group;\n");
@@ -661,19 +633,19 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // wait for all committed tma groups to complete
         asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
-        asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
+        asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
         if constexpr (CONFIG::PROFILE) if (elect_thread()) profiler.stop();
 
         task_id = cta_id / 2;
       } else {
-        int buf_idx = 0;
+        uint32_t buf_idx = 0;
         for (int i = 0; i < 2; i++) {
           // tmem -> rmem
           uint32_t reg[64];
           for (int m = 0; m < 2; m++) {
-            const int row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
-            const int col = warpgroup_id * CONFIG::BN + i * 128;
-            const int addr = t_addr + (row << 16) + col;
+            const uint32_t row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
+            const uint32_t col = store_warpgroup_id * CONFIG::BN + i * 128;
+            const uint32_t addr = t_addr + (row << 16) + col;
 
             float tmp[64];
             asm volatile("tcgen05.ld.sync.aligned.16x256b.x16.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
@@ -706,27 +678,27 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // rmem -> smem -> gmem
           for (int j = 0; j < 2; j++) {
             const uint32_t store_buf_base_addr = store_pipe_addr
-                                      + (warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
+                                      + (store_warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
                                       + (buf_idx * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
             const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * 128);
 
             for (int m = 0; m < 2; m++) {
               const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * 128) + (((lane_id % 16) / 8) * 8 * 128);
-              const int row = lane_id % 8;
+              const uint32_t row = lane_id % 8;
 
               for (int n = 0; n < 4; n++) {
-                const int col = (n * 2) + (lane_id / 16);
-                const int swizzle_col = col ^ row;
+                const uint32_t col = (n * 2) + (lane_id / 16);
+                const uint32_t swizzle_col = col ^ row;
                 const uint32_t offset = row * 128 + swizzle_col * 16;
 
-                const int reg_idx = j * 16 + m * 32 + n * 4;
+                const uint32_t reg_idx = j * 16 + m * 32 + n * 4;
                 asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
                             :: "r"(swizzle_base_addr + offset), "r"(reg[reg_idx]), "r"(reg[reg_idx + 1]), "r"(reg[reg_idx + 2]), "r"(reg[reg_idx + 3]) : "memory");
               }
             }
 
             // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
-            asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
+            asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
             if (store_warp_id == 0 && elect_thread()) {
               // guarantee all stmatrix operations are visible to async proxy
@@ -734,7 +706,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
               // issue tma
               asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
-                          :: "l"((const void*)&g.c_tmap_2), "r"(offset_n + ((2 * i) + j) * CONFIG::TAIL_STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
+                          :: "l"((const void*)&g.d_tmap2), "r"(offset_n + ((2 * i) + j) * CONFIG::TAIL_STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
 
               // commit tma
               asm volatile("cp.async.bulk.commit_group;\n");
@@ -747,7 +719,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // wait for all committed tma groups to complete
         asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
-        asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(CONFIG::WARPGROUP_SIZE) : "memory");
+        asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
         // exit since there is no next task
         break;
@@ -1193,7 +1165,7 @@ void benchmark(int M, int N, int K) {
   std::vector<CUtensorMap> a_tmaps;
   std::vector<CUtensorMap> b_tmaps;
   std::vector<CUtensorMap> d_tmaps;
-  std::vector<CUtensorMap> d_tmaps_2;
+  std::vector<CUtensorMap> d_tmaps2;
   for (int i = 0; i < buf_count; i++) {
     CUtensorMap a_tmap;
     init_3d_tensor_map<CONFIG>(&a_tmap, a_ptrs[i], M, K, CONFIG::BM);
@@ -1207,29 +1179,32 @@ void benchmark(int M, int N, int K) {
     init_2d_tensor_map<CONFIG>(&d_tmap, d_ptrs[i], M, N, CONFIG::BM);
     d_tmaps.push_back(d_tmap);
 
-    CUtensorMap d_tmap_2;
-    init_2d_tensor_map_2<CONFIG>(&d_tmap_2, d_ptrs[i], M, N, CONFIG::BM);
-    d_tmaps_2.push_back(d_tmap_2);
+    CUtensorMap d_tmap2;
+    init_2d_tensor_map_2<CONFIG>(&d_tmap2, d_ptrs[i], M, N, CONFIG::BM);
+    d_tmaps2.push_back(d_tmap2);
   }
 
   uint64_t* profile_ptr = nullptr;
   std::vector<globals> g;
   for (int i = 0; i < buf_count; i++) {
-      g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], d_tmaps_2[i], d_ptrs[i], profile_ptr, K});
+      g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], d_tmaps2[i], profile_ptr, K});
   }
 
   // set kernel attributes
-  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, CONFIG::SMEM_SIZE));
+  constexpr size_t smem_size = CONFIG::LOAD_PIPE_DEPTH * CONFIG::LOAD_PIPE_BUFFER_SIZE + CONFIG::STORE_WARPGROUPS * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE;
+  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
   // create cuda stream
   cudaStream_t stream;
   CHECK_CUDA(cudaStreamCreate(&stream));
 
   // prepare kernel launch config
-  const int num_tasks = (M * N) / CONFIG::TASK_SIZE;
-  dim3 grid(CONFIG::CLUSTER_SIZE * num_tasks);
-  dim3 block(CONFIG::CTA_SIZE);
-  LaunchConfig<true, false> launch_config(grid, block, CONFIG::SMEM_SIZE, stream, CONFIG::CLUSTER_SIZE);
+  const size_t problem_size = size_t(M) * N;
+  constexpr size_t task_size = 4 * CONFIG::BM * CONFIG::BN;
+  const int num_tasks = problem_size / task_size;
+  dim3 grid(CLUSTER_SIZE * num_tasks);
+  dim3 block(CTA_SIZE);
+  LaunchConfig<true, false> launch_config(grid, block, smem_size, stream, CLUSTER_SIZE);
 
   // iters
   constexpr int warmup_iters = NCU ? 0 : 10;
@@ -1285,32 +1260,32 @@ void benchmark(int M, int N, int K) {
 
 __host__
 int main() {
-  constexpr bool is_profile = false;
+  constexpr bool profile = false;
   constexpr bool ncu = false;
 
-  if constexpr (is_profile) {
-    // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
+  if constexpr (profile) {
+    // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, _TAIL_STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TAIL_STORE_PIPE_DEPTH, PROFILE
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(1024, 1024, 1024);
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(2048, 2048, 2048);
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(4096, 4096, 4096);
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(8192, 8192, 8192);
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(16384, 16384, 16384);
   } else {
-    // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, COMPUTE_PIPE_DEPTH, STORE_PIPE_DEPTH, PROFILE
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(1024, 1024, 1024);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(1024, 1024, 1024);
+    // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, _TAIL_STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TAIL_STORE_PIPE_DEPTH, PROFILE
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(1024, 1024, 1024);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(1024, 1024, 1024);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(2048, 2048, 2048);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(2048, 2048, 2048);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(2048, 2048, 2048);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(2048, 2048, 2048);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(4096, 4096, 4096);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(4096, 4096, 4096);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(8192, 8192, 8192);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(8192, 8192, 8192);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
 
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(16384, 16384, 16384);
-    benchmark<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile, 64, 4>, ncu>(16384, 16384, 16384);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
   }
   
   return 0;
