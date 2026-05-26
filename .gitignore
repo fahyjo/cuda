@@ -2,5 +2,6 @@ __pycache__/
 .claude/
 
 out/
+ncu/
 
 notes
