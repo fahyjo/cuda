@@ -25,7 +25,7 @@
     } while(0)
 
 
-static constexpr int WARMUP_ITERS = 20;
+static constexpr int WARMUP_ITERS = 10;
 static constexpr int BENCHMARK_ITERS = 100;
 
 __host__
