@@ -24,7 +24,7 @@ run: bin
 	$(CMD)
 
 ncu: bin
-	ncu --replay-mode kernel --set full -f --export ./$(OUT).ncu-rep $(CMD)
+	ncu --replay-mode kernel --set full -f -k "regex:^kernel$$" --export ./$(OUT).ncu-rep $(CMD)
 
 ptx: $(SRC)
 	@mkdir -p $(dir $(OUT))
