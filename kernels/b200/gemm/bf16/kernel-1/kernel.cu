@@ -55,8 +55,8 @@ struct config {
   static constexpr int LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
   static constexpr int LOAD_PIPE_MBARRIERS = _LOAD_PIPE_DEPTH * 2;
 
-  static constexpr uint32_t A_PARTITION_SIZE = _BM * _TMA_K * sizeof(nv_bfloat16);
-  static constexpr uint32_t B_PARTITION_SIZE = (_BN / 2) * _TMA_K * sizeof(nv_bfloat16);
+  static constexpr uint32_t A_PARTITION_SIZE = _BM * _BK * sizeof(nv_bfloat16);
+  static constexpr uint32_t B_PARTITION_SIZE = (_BN / 2) * _BK * sizeof(nv_bfloat16);
   static constexpr uint32_t LOAD_PIPE_BUFFER_SIZE = A_PARTITION_SIZE + B_PARTITION_SIZE;
 
   // compute pipe
@@ -287,9 +287,9 @@ void kernel(const __grid_constant__ globals g) {
           const uint32_t a_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
           const uint32_t b_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE;
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(a_partition_addr), "l"((const void*)&g.a_tmap), "r"(0), "r"(offset_m), "r"(iter_k), "r"(tma_mbar_addr) : "memory");
+                      :: "r"(a_partition_addr), "l"((const void*)&g.a_tmap), "r"(0), "r"(offset_m), "r"(iter_k * (CONFIG::BK / CONFIG::TMA_K)), "r"(tma_mbar_addr) : "memory");
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(b_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n), "r"(iter_k), "r"(tma_mbar_addr) : "memory");
+                      :: "r"(b_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n), "r"(iter_k  * (CONFIG::BK / CONFIG::TMA_K)), "r"(tma_mbar_addr) : "memory");
 
           // flip mma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
@@ -499,30 +499,36 @@ void kernel(const __grid_constant__ globals g) {
 
       uint32_t buf_idx = 0;
       for (int i = 0; i < CONFIG::BN / CONFIG::TMA_K; i++) {
-        // come back and move the casting after both iterations 
         // tmem -> rmem
         uint32_t reg[CONFIG::TMA_K / 2];
+        float tmp[CONFIG::TMA_K];
+
+        #pragma unroll
         for (int m = 0; m < 2; m++) {
           const uint32_t row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
           const uint32_t col = i * CONFIG::TMA_K;
           const uint32_t addr = (t_addr + tmem_buf_idx * CONFIG::BN) + (row << 16) + col;
 
-          float tmp[CONFIG::TMA_K / 2];
+          const uint32_t tmp_offset = m * (CONFIG::TMA_K / 2);
           asm volatile("tcgen05.ld.sync.aligned.16x256b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
-                        : "=f"(tmp[0]), "=f"(tmp[1]), "=f"(tmp[2]), "=f"(tmp[3]),
-                          "=f"(tmp[4]), "=f"(tmp[5]), "=f"(tmp[6]), "=f"(tmp[7]),
-                          "=f"(tmp[8]), "=f"(tmp[9]), "=f"(tmp[10]), "=f"(tmp[11]),
-                          "=f"(tmp[12]), "=f"(tmp[13]), "=f"(tmp[14]), "=f"(tmp[15]),
-                          "=f"(tmp[16]), "=f"(tmp[17]), "=f"(tmp[18]), "=f"(tmp[19]),
-                          "=f"(tmp[20]), "=f"(tmp[21]), "=f"(tmp[22]), "=f"(tmp[23]),
-                          "=f"(tmp[24]), "=f"(tmp[25]), "=f"(tmp[26]), "=f"(tmp[27]),
-                          "=f"(tmp[28]), "=f"(tmp[29]), "=f"(tmp[30]), "=f"(tmp[31])
+                        : "=f"(tmp[tmp_offset + 0]), "=f"(tmp[tmp_offset + 1]), "=f"(tmp[tmp_offset + 2]), "=f"(tmp[tmp_offset + 3]),
+                          "=f"(tmp[tmp_offset + 4]), "=f"(tmp[tmp_offset + 5]), "=f"(tmp[tmp_offset + 6]), "=f"(tmp[tmp_offset + 7]),
+                          "=f"(tmp[tmp_offset + 8]), "=f"(tmp[tmp_offset + 9]), "=f"(tmp[tmp_offset + 10]), "=f"(tmp[tmp_offset + 11]),
+                          "=f"(tmp[tmp_offset + 12]), "=f"(tmp[tmp_offset + 13]), "=f"(tmp[tmp_offset + 14]), "=f"(tmp[tmp_offset + 15]),
+                          "=f"(tmp[tmp_offset + 16]), "=f"(tmp[tmp_offset + 17]), "=f"(tmp[tmp_offset + 18]), "=f"(tmp[tmp_offset + 19]),
+                          "=f"(tmp[tmp_offset + 20]), "=f"(tmp[tmp_offset + 21]), "=f"(tmp[tmp_offset + 22]), "=f"(tmp[tmp_offset + 23]),
+                          "=f"(tmp[tmp_offset + 24]), "=f"(tmp[tmp_offset + 25]), "=f"(tmp[tmp_offset + 26]), "=f"(tmp[tmp_offset + 27]),
+                          "=f"(tmp[tmp_offset + 28]), "=f"(tmp[tmp_offset + 29]), "=f"(tmp[tmp_offset + 30]), "=f"(tmp[tmp_offset + 31])
                         : "r"(addr));
-          asm volatile("tcgen05.wait::ld.sync.aligned;\n");
+        }
+        asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
-          // f32 -> bf16
+        // f32 -> bf16
+        #pragma unroll
+        for (int m = 0; m < 2; m++) {
+          const uint32_t tmp_offset = m * (CONFIG::TMA_K / 2);
           for (int j = 0; j < CONFIG::TMA_K / 4; j++) {
-            nv_bfloat162 packed = __float22bfloat162_rn({tmp[j * 2], tmp[j * 2 + 1]});
+            nv_bfloat162 packed = __float22bfloat162_rn({tmp[tmp_offset + j * 2], tmp[tmp_offset + j * 2 + 1]});
             reg[(m * CONFIG::TMA_K / 4) + j] = *reinterpret_cast<uint32_t*>(&packed);
           }
         }
@@ -937,8 +943,8 @@ int main() {
   constexpr bool ncu = false;
 
   // BM, BN, BK, TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH
-  // benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
-  // benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
+  benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
+  benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
 
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(2048, 2048, 2048);
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(2048, 2048, 2048);
@@ -949,8 +955,8 @@ int main() {
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(8192, 8192, 8192);
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(8192, 8192, 8192);
 
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(16384, 16384, 16384);
-  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(16384, 16384, 16384);
+  // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(16384, 16384, 16384);
+  // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(16384, 16384, 16384);
 
   return 0;
 }
