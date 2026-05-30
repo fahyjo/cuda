@@ -535,9 +535,11 @@ void kernel(const __grid_constant__ globals g) {
 
         // rmem -> smem -> gmem
         // wait until there is only one open, committed tma group
-        asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(1) : "memory");
-        asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
-
+        if constexpr (CONFIG::STORE_PIPE_DEPTH > 1) {
+          asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(CONFIG::STORE_PIPE_DEPTH - 1) : "memory");
+          asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
+        }
+        
         const uint32_t store_buf_base_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
         const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * CONFIG::TMA_K * sizeof(nv_bfloat16));
 
@@ -943,14 +945,14 @@ int main() {
   constexpr bool ncu = false;
 
   // BM, BN, BK, TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH
-  benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
-  benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
+  // benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
+  // benchmark<config<128, 64, 64, 64, 16, 10, 1>, ncu>(1024, 1024, 1024);
 
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(2048, 2048, 2048);
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(2048, 2048, 2048);
 
-  // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(4096, 4096, 4096);
-  // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(4096, 4096, 4096);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(4096, 4096, 4096);
+  benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(4096, 4096, 4096);
 
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(8192, 8192, 8192);
   // benchmark<config<128, 256, 64, 64, 16, 6, 2>, ncu>(8192, 8192, 8192);
