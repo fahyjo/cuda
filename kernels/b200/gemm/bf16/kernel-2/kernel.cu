@@ -9,37 +9,15 @@
 #include <iomanip>
 #include "profiler.h"
 #include "trace.h"
+#include "benchmark.cuh"
+#include "macros.cuh"
+#include "sampler.cuh"
 
 
 static constexpr int WARP_SIZE = 32;
 static constexpr int WARPGROUP_SIZE = WARP_SIZE * 4;
 static constexpr int CTA_SIZE = WARP_SIZE * 12;
 static constexpr int CLUSTER_SIZE = 2;
-
-
-#define CHECK_CUDA(call) \
-    do { \
-        cudaError_t err = call; \
-        if (err != cudaSuccess) { \
-            std::cerr << "CUDA error in " << __FILE__ << " line " << __LINE__ << ": " << cudaGetErrorString(err) << std::endl; \
-            exit(EXIT_FAILURE); \
-        } \
-    } while(0)
-
-#define CHECK_CU(call) \
-    do { \
-        CUresult err = call; \
-        if (err != CUDA_SUCCESS) { \
-            const char* err_name; \
-            const char* err_str; \
-            cuGetErrorName(err, &err_name); \
-            cuGetErrorString(err, &err_str); \
-            std::cerr << "CUDA Driver API error in " << __FILE__ << " line " << __LINE__ \
-                      << ":\n    " << (err_name ? err_name : "Unknown Name") \
-                      << " - " << (err_str ? err_str : "Unknown Description") << std::endl; \
-            exit(EXIT_FAILURE); \
-        } \
-    } while(0)
 
 
 template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _TAIL_STORE_TMA_K, uint32_t _MMA_K, int _LOAD_PIPE_DEPTH, int _STORE_PIPE_DEPTH, int _TAIL_STORE_PIPE_DEPTH, bool _PROFILE>
@@ -168,8 +146,7 @@ uint64_t encode_desc(uint64_t desc) {
 }
 
 template<uint32_t TMA_K>
-__device__ __forceinline__
-uint64_t make_desc(uint32_t addr) {
+__device__ __forceinline__ uint64_t make_desc(uint32_t addr) {
   constexpr uint64_t SBO = 8 * TMA_K * sizeof(nv_bfloat16);
   return encode_desc((uint64_t) addr)
         | (encode_desc(SBO) << 32ULL)
@@ -179,8 +156,7 @@ uint64_t make_desc(uint32_t addr) {
 
 template<typename CONFIG>
 __launch_bounds__(CTA_SIZE, 1)
-__global__
-void kernel(const __grid_constant__ globals g) {
+__global__ void kernel(const __grid_constant__ globals g) {
   // initialize profiler
   Profiler<WARP_SIZE> profiler;
   if constexpr (CONFIG::PROFILE) {
@@ -817,140 +793,6 @@ __host__ void init_2d_tensor_map_2(CUtensorMap* tmap, nv_bfloat16* ptr, uint64_t
   ));
 }
 
-enum class FillMode { CONSTANT, RANDOM };
-
-template <typename T, FillMode mode>
-__global__ void fill_kernel(T* data, size_t count, uint64_t seed, float min_val = 0., float max_val = 0.) {
-    size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < count) {
-        float val;
-        if constexpr (mode == FillMode::CONSTANT) {
-            val = min_val;
-        } else if constexpr (mode == FillMode::RANDOM) {
-            // Splitmix64 hash for uniform random bits
-            uint64_t x = seed + idx;
-            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-            x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-            x = x ^ (x >> 31);
-            // Upper 24 bits to float in [0,1)
-            float u = (float)(x >> 40) * (1.0f / 16777216.0f);
-            // Scale to [min_val, max_val]
-            val = u * (max_val - min_val) + min_val;
-        }
-        data[idx] = __float2bfloat16_rn(val);
-    }
-}
-
-template <typename T, FillMode mode>
-static inline void fill(T* data, size_t count, float value) {
-    static_assert(mode == FillMode::CONSTANT, "Use fill<T, FillMode::CONSTANT> for constant fill");
-    dim3 block(256);
-    dim3 grid((count + 255) / 256);
-    fill_kernel<T, mode><<<grid, block>>>(data, count, 0, value, 0.0f);
-}
-
-template <typename T, FillMode mode>
-static inline void fill(T* data, size_t count, uint64_t seed, float min_val, float max_val) {
-    static_assert(mode == FillMode::RANDOM, "Use fill<T, FillMode::RANDOM> for random fill");
-    dim3 block(256);
-    dim3 grid((count + 255) / 256);
-    fill_kernel<T, mode><<<grid, block>>>(data, count, seed, min_val, max_val);
-}
-
-template <typename InputT, typename OutputT, bool transpose_b>
-__global__ void reference_gemm_kernel(OutputT* D, InputT const* A, InputT const* B, int M, int N, int K) {
-    int row = blockIdx.y * blockDim.y + threadIdx.y;
-    int col = blockIdx.x * blockDim.x + threadIdx.x;
-
-    if (row < M && col < N) {
-        float acc = 0.0f;
-        for (int k = 0; k < K; ++k) {
-            float a = __bfloat162float(A[row * K + k]);
-            float b;
-            if constexpr (transpose_b)
-                b = __bfloat162float(B[col * K + k]);
-            else
-                b = __bfloat162float(B[k * N + col]);
-            acc += a * b;
-        }
-        D[row * N + col] = __float2bfloat16_rn(acc);
-    }
-}
-
-template <typename InputT, typename OutputT, bool transpose_b = true>
-static inline void reference_gemm(OutputT* D, InputT const* A, InputT const* B, int M, int N, int K) {
-    dim3 block(16, 16);
-    dim3 grid((N + 15) / 16, (M + 15) / 16);
-    reference_gemm_kernel<InputT, OutputT, transpose_b><<<grid, block>>>(D, A, B, M, N, K);
-}
-
-template <bool CLUSTER = false, bool PDL = false>
-struct LaunchConfig {
-  static constexpr unsigned int num_attributes = CLUSTER ? (PDL ? 3 : 2) : 1;
-
-  cudaLaunchAttribute attributes[num_attributes];
-  cudaLaunchConfig_t config = {0};
-
-  __host__ inline LaunchConfig(dim3 grid, dim3 block, size_t dynamic_shared_memory, 
-                                cudaStream_t stream, dim3 cluster_preferred, dim3 cluster_minimum) noexcept requires(CLUSTER) {
-      attributes[0].id = cudaLaunchAttributePreferredClusterDimension;
-      attributes[0].val.preferredClusterDim.x = cluster_preferred.x;
-      attributes[0].val.preferredClusterDim.y = cluster_preferred.y;
-      attributes[0].val.preferredClusterDim.z = cluster_preferred.z;
-      attributes[1].id = cudaLaunchAttributeClusterDimension;
-      attributes[1].val.clusterDim.x = cluster_minimum.x;
-      attributes[1].val.clusterDim.y = cluster_minimum.y;
-      attributes[1].val.clusterDim.z = cluster_minimum.z;
-      if constexpr (PDL) {
-          attributes[2].id = cudaLaunchAttributeProgrammaticStreamSerialization;
-          attributes[2].val.programmaticStreamSerializationAllowed = 1;
-      }
-      config.attrs = attributes;
-      config.numAttrs = num_attributes;
-      config.gridDim = grid;
-      config.blockDim = block;
-      config.dynamicSmemBytes= dynamic_shared_memory;
-      config.stream = stream;
-  }
-
-  __host__ inline LaunchConfig(dim3 grid, dim3 block, size_t dynamic_shared_memory, 
-                                cudaStream_t stream, dim3 cluster) noexcept requires(CLUSTER)
-      : LaunchConfig(grid, block, dynamic_shared_memory, stream, cluster, cluster) { }
-
-  __host__ inline operator const cudaLaunchConfig_t*() const noexcept { return &config; }
-};
-
-template <typename T>
-static inline void check_correctness(T const* d_out, T const* d_out_ref, size_t count) {
-    std::vector<T> h_out(count);
-    std::vector<T> h_out_ref(count);
-
-    cudaMemcpy(h_out.data(), d_out, count * sizeof(T), cudaMemcpyDeviceToHost);
-    cudaMemcpy(h_out_ref.data(), d_out_ref, count * sizeof(T), cudaMemcpyDeviceToHost);
-
-    double abs_sum = 0.0, abs_max = 0.0;
-    double err_sum = 0.0, err_max = 0.0;
-
-    for (size_t i = 0; i < count; ++i) {
-        float val = __bfloat162float(h_out[i]);
-        float ref = __bfloat162float(h_out_ref[i]);
-        float err = std::abs(val - ref);
-
-        abs_sum += std::abs(val);
-        abs_max = std::max(abs_max, (double)std::abs(val));
-        err_sum += err;
-        err_max = std::max(err_max, (double)err);
-    }
-
-    double abs_mean = abs_sum / count;
-    double err_mean = err_sum / count;
-
-    std::cout << "abs mean: " << std::setw(12) << abs_mean << std::endl;
-    std::cout << "abs max:  " << std::setw(12) << abs_max << std::endl;
-    std::cout << "err mean: " << std::setw(12) << err_mean << std::endl;
-    std::cout << "err max:  " << std::setw(12) << err_max << std::endl << std::endl;
-}
-
 template<typename PROFILER>
 static inline void process_profile(uint64_t* d_out, size_t count, const std::string& profile_filename) {
   std::vector<uint64_t> h_out(count);
@@ -1114,8 +956,7 @@ static inline void process_profile(uint64_t* d_out, size_t count, const std::str
 // }
 
 template<typename CONFIG, bool NCU>
-__host__
-void benchmark(int M, int N, int K) {
+__host__ void benchmark(int M, int N, int K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
 
   // cooldown between benchmarks
@@ -1148,8 +989,8 @@ void benchmark(int M, int N, int K) {
   // initialize device memory with random values
   uint64_t seed = 2024;
   for (int i = 0; i < buf_count; i++) {
-    fill<nv_bfloat16, FillMode::RANDOM>(a_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
-    fill<nv_bfloat16, FillMode::RANDOM>(b_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
+    fill<nv_bfloat16, FillMode::UNIFORM>(a_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
+    fill<nv_bfloat16, FillMode::UNIFORM>(b_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
     fill<nv_bfloat16, FillMode::CONSTANT>(d_ptrs[i], size_d, 0.0f);
   }
   fill<nv_bfloat16, FillMode::CONSTANT>(ref_ptr, size_d, 0.0f);
@@ -1157,7 +998,7 @@ void benchmark(int M, int N, int K) {
   std::cout << "Initialized device memory" << std::endl;
 
   // compute reference GEMM on device
-  reference_gemm<nv_bfloat16, nv_bfloat16>(ref_ptr, a_ptrs[0], b_ptrs[0], M, N, K);
+  reference_gemm(a_ptrs[0], b_ptrs[0], ref_ptr, M, N, K);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Computed reference GEMM on device" << std::endl;
 
@@ -1204,24 +1045,33 @@ void benchmark(int M, int N, int K) {
   const int num_tasks = problem_size / task_size;
   dim3 grid(CLUSTER_SIZE * num_tasks);
   dim3 block(CTA_SIZE);
-  LaunchConfig<true, false> launch_config(grid, block, smem_size, stream, CLUSTER_SIZE);
+  LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
   // iters
-  constexpr int warmup_iters = NCU ? 0 : 10;
+  constexpr int warmup_iters = NCU ? 0 : 500;
   constexpr int benchmark_iters = NCU ? 1 : 100;
 
+  // sample warmup and benchmark windows
+  Sampler sampler(0, std::chrono::microseconds(500));
+
   // warmup
+  if constexpr (!NCU) sampler.start();
   for (int i = 0; i < warmup_iters; i++) {
     int idx = i % buf_count;
     cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
   }
   CHECK_CUDA(cudaStreamSynchronize(stream));
+  if constexpr (!NCU) {
+    sampler.stop();
+    sampler.report("[warmup]");
+  }
 
   // benchmark
   cudaEvent_t start, stop;
   CHECK_CUDA(cudaEventCreate(&start));
   CHECK_CUDA(cudaEventCreate(&stop));
 
+  if constexpr (!NCU) sampler.start();
   CHECK_CUDA(cudaEventRecord(start, stream));
   for (int i = 0; i < benchmark_iters; i++) {
     int idx = i % buf_count;
@@ -1229,6 +1079,10 @@ void benchmark(int M, int N, int K) {
   }
   CHECK_CUDA(cudaEventRecord(stop, stream));
   CHECK_CUDA(cudaStreamSynchronize(stream));
+  if constexpr (!NCU) {
+    sampler.stop();
+    sampler.report("[benchmark]");
+  }
 
   // calculate runtime and throughput
   float ms = 0;
@@ -1272,20 +1126,20 @@ int main() {
     // profile<config<128, 256, 64, 64, 32, 16, 4, 2, 2, is_profile>, Profiler<32>>(16384, 16384, 16384);
   } else {
     // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, _TAIL_STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TAIL_STORE_PIPE_DEPTH, PROFILE
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(1024, 1024, 1024);
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(1024, 1024, 1024);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(1024, 1024, 1024);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(1024, 1024, 1024);
 
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(2048, 2048, 2048);
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(2048, 2048, 2048);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(2048, 2048, 2048);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(2048, 2048, 2048);
 
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
 
     benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
     benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
 
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
   }
   
   return 0;

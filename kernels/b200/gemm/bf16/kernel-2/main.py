@@ -16,6 +16,7 @@ image = (
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
   .add_local_file("../common.mk", f"/common.mk")
   .add_local_dir(f"{REPO_ROOT}/benchmark/profile", f"{REMOTE_DIR}/benchmark/profile")
+  .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
 )
 app = modal.App(name="b200-gemm-bf16", image=image)
 

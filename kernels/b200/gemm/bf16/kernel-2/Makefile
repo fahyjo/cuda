@@ -19,11 +19,10 @@ else
     endif
 endif
 
-SRC := kernel.cu
-OUT := out/out
-CMD := ./out/out
 
 NVCCFLAGS += -I$(ROOT)/benchmark/profile
+NVCCFLAGS += -I$(ROOT)/benchmark
+NVCCFLAGS += -lnvidia-ml
 
 profile:
 	modal run main.py --mode profile
