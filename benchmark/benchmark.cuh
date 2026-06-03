@@ -86,7 +86,7 @@ __host__ void fill(T* data, size_t count, uint64_t seed, float a, float b) {
 }
 
 
-inline __global__
+__global__ static
 void reference_gemm_kernel(__nv_bfloat16 const* A, __nv_bfloat16 const* B, __nv_bfloat16* D, int M, int N, int K) {
     int row = blockIdx.y * blockDim.y + threadIdx.y;
     int col = blockIdx.x * blockDim.x + threadIdx.x;
@@ -102,7 +102,7 @@ void reference_gemm_kernel(__nv_bfloat16 const* A, __nv_bfloat16 const* B, __nv_
     }
 }
 
-inline __host__
+__host__ static inline
 void reference_gemm(__nv_bfloat16 const* A, __nv_bfloat16 const* B, __nv_bfloat16* D, int M, int N, int K) {
     dim3 block(16, 16);
     dim3 grid((N + block.x - 1) / block.x, (M + block.y - 1) / block.y);
@@ -111,7 +111,7 @@ void reference_gemm(__nv_bfloat16 const* A, __nv_bfloat16 const* B, __nv_bfloat1
 }
 
 
-inline __host__
+__host__ inline
 void check_correctness(__nv_bfloat16 const* d, __nv_bfloat16 const* d_ref, size_t count) {
     std::vector<__nv_bfloat16> h(count);
     std::vector<__nv_bfloat16> h_ref(count);
