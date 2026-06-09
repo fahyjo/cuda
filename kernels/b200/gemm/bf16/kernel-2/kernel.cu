@@ -9,9 +9,9 @@
 #include <iomanip>
 #include "profiler.h"
 #include "trace.h"
-#include "benchmark.cuh"
 #include "macros.cuh"
 #include "sampler.cuh"
+#include "util.cuh"
 
 
 static constexpr int WARP_SIZE = 32;
@@ -1048,7 +1048,7 @@ __host__ void benchmark(int M, int N, int K) {
   LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
   // iters
-  constexpr int warmup_iters = NCU ? 0 : 500;
+  constexpr int warmup_iters = NCU ? 0 : 10;
   constexpr int benchmark_iters = NCU ? 1 : 100;
 
   // sample warmup and benchmark windows
