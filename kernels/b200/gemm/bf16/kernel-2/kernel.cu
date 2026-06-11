@@ -615,91 +615,87 @@ __global__ void kernel(const __grid_constant__ globals g) {
         task_id = cta_id / 2;
       } else {
         uint32_t buf_idx = 0;
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < CONFIG::BN / CONFIG::TAIL_STORE_TMA_K; i++) {
+          uint32_t reg[CONFIG::TAIL_STORE_TMA_K / 2];
+          float tmp[CONFIG::TAIL_STORE_TMA_K];
+
           // tmem -> rmem
-          uint32_t reg[64];
+          #pragma unroll
           for (int m = 0; m < 2; m++) {
             const uint32_t row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
-            const uint32_t col = store_warpgroup_id * CONFIG::BN + i * 128;
-            const uint32_t addr = t_addr + (row << 16) + col;
+            const uint32_t col = i * CONFIG::TAIL_STORE_TMA_K;
+            const uint32_t addr = (t_addr + store_warpgroup_id * CONFIG::BN) + (row << 16) + col;
 
-            float tmp[64];
-            asm volatile("tcgen05.ld.sync.aligned.16x256b.x16.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
-                        : "=f"(tmp[0]), "=f"(tmp[1]), "=f"(tmp[2]), "=f"(tmp[3]),
-                          "=f"(tmp[4]), "=f"(tmp[5]), "=f"(tmp[6]), "=f"(tmp[7]),
-                          "=f"(tmp[8]), "=f"(tmp[9]), "=f"(tmp[10]), "=f"(tmp[11]),
-                          "=f"(tmp[12]), "=f"(tmp[13]), "=f"(tmp[14]), "=f"(tmp[15]),
-                          "=f"(tmp[16]), "=f"(tmp[17]), "=f"(tmp[18]), "=f"(tmp[19]),
-                          "=f"(tmp[20]), "=f"(tmp[21]), "=f"(tmp[22]), "=f"(tmp[23]),
-                          "=f"(tmp[24]), "=f"(tmp[25]), "=f"(tmp[26]), "=f"(tmp[27]),
-                          "=f"(tmp[28]), "=f"(tmp[29]), "=f"(tmp[30]), "=f"(tmp[31]),
-                          "=f"(tmp[32]), "=f"(tmp[33]), "=f"(tmp[34]), "=f"(tmp[35]),
-                          "=f"(tmp[36]), "=f"(tmp[37]), "=f"(tmp[38]), "=f"(tmp[39]),
-                          "=f"(tmp[40]), "=f"(tmp[41]), "=f"(tmp[42]), "=f"(tmp[43]),
-                          "=f"(tmp[44]), "=f"(tmp[45]), "=f"(tmp[46]), "=f"(tmp[47]),
-                          "=f"(tmp[48]), "=f"(tmp[49]), "=f"(tmp[50]), "=f"(tmp[51]),
-                          "=f"(tmp[52]), "=f"(tmp[53]), "=f"(tmp[54]), "=f"(tmp[55]),
-                          "=f"(tmp[56]), "=f"(tmp[57]), "=f"(tmp[58]), "=f"(tmp[59]),
-                          "=f"(tmp[60]), "=f"(tmp[61]), "=f"(tmp[62]), "=f"(tmp[63])
-                        : "r"(addr));
-            asm volatile("tcgen05.wait::ld.sync.aligned;\n");
+            const uint32_t tmp_offset = m * (CONFIG::TAIL_STORE_TMA_K / 2);
+            asm volatile("tcgen05.ld.sync.aligned.16x256b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                          : "=f"(tmp[tmp_offset + 0]), "=f"(tmp[tmp_offset + 1]), "=f"(tmp[tmp_offset + 2]), "=f"(tmp[tmp_offset + 3]),
+                            "=f"(tmp[tmp_offset + 4]), "=f"(tmp[tmp_offset + 5]), "=f"(tmp[tmp_offset + 6]), "=f"(tmp[tmp_offset + 7]),
+                            "=f"(tmp[tmp_offset + 8]), "=f"(tmp[tmp_offset + 9]), "=f"(tmp[tmp_offset + 10]), "=f"(tmp[tmp_offset + 11]),
+                            "=f"(tmp[tmp_offset + 12]), "=f"(tmp[tmp_offset + 13]), "=f"(tmp[tmp_offset + 14]), "=f"(tmp[tmp_offset + 15]),
+                            "=f"(tmp[tmp_offset + 16]), "=f"(tmp[tmp_offset + 17]), "=f"(tmp[tmp_offset + 18]), "=f"(tmp[tmp_offset + 19]),
+                            "=f"(tmp[tmp_offset + 20]), "=f"(tmp[tmp_offset + 21]), "=f"(tmp[tmp_offset + 22]), "=f"(tmp[tmp_offset + 23]),
+                            "=f"(tmp[tmp_offset + 24]), "=f"(tmp[tmp_offset + 25]), "=f"(tmp[tmp_offset + 26]), "=f"(tmp[tmp_offset + 27]),
+                            "=f"(tmp[tmp_offset + 28]), "=f"(tmp[tmp_offset + 29]), "=f"(tmp[tmp_offset + 30]), "=f"(tmp[tmp_offset + 31])
+                          : "r"(addr));
+          }
+          asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
-            // f32 -> bf16
-            for (int j = 0; j < 32; j++) {
-              nv_bfloat162 packed = __float22bfloat162_rn({tmp[j * 2], tmp[j * 2 + 1]});
-              reg[(m * 32) + j] = *reinterpret_cast<uint32_t*>(&packed);
+          // f32 -> bf16
+          #pragma unroll
+          for (int m = 0; m < CONFIG::TAIL_STORE_TMA_K / 2; m++) {
+            nv_bfloat162 packed = __float22bfloat162_rn({tmp[m * 2], tmp[m * 2 + 1]});
+            reg[m] = *reinterpret_cast<uint32_t*>(&packed);
+          }
+
+          const uint32_t store_buf_base_addr = store_pipe_addr
+                                    + (store_warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
+                                    + (buf_idx * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
+          const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * CONFIG::TAIL_STORE_TMA_K * sizeof(__nv_bfloat16));
+
+          // rmem -> smem
+          #pragma unroll
+          for (int m = 0; m < 2; m++) {
+            const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * CONFIG::TAIL_STORE_TMA_K * sizeof(__nv_bfloat16)) + (((lane_id % 16) / 8) * 8 * CONFIG::TAIL_STORE_TMA_K * sizeof(__nv_bfloat16));
+            const uint32_t row = lane_id % 8;
+
+            #pragma unroll
+            for (int n = 0; n < CONFIG::TAIL_STORE_TMA_K / 16; n++) {
+              const uint32_t col = (n * 2) + (lane_id / 16);
+              const uint32_t swizzle_col = col ^ row;
+              const uint32_t offset = row * CONFIG::TAIL_STORE_TMA_K * sizeof(nv_bfloat16) + swizzle_col * 16;
+
+              const uint32_t reg_idx = m * 16 + n * 4;
+              asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
+                          :: "r"(swizzle_base_addr + offset), "r"(reg[reg_idx]), "r"(reg[reg_idx + 1]), "r"(reg[reg_idx + 2]), "r"(reg[reg_idx + 3]) : "memory");
             }
           }
 
-          // rmem -> smem -> gmem
-          for (int j = 0; j < 2; j++) {
-            const uint32_t store_buf_base_addr = store_pipe_addr
-                                      + (store_warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE)
-                                      + (buf_idx * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
-            const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * 128);
+          // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
+          asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
-            for (int m = 0; m < 2; m++) {
-              const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * 128) + (((lane_id % 16) / 8) * 8 * 128);
-              const uint32_t row = lane_id % 8;
+          // smem -> gmem
+          if (store_warp_id == 0 && elect_thread()) {
+            // guarantee all stmatrix operations are visible to async proxy
+            asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
 
-              for (int n = 0; n < 4; n++) {
-                const uint32_t col = (n * 2) + (lane_id / 16);
-                const uint32_t swizzle_col = col ^ row;
-                const uint32_t offset = row * 128 + swizzle_col * 16;
+            // issue tma
+            asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
+                        :: "l"((const void*)&g.d_tmap2), "r"(offset_n + i * CONFIG::TAIL_STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
 
-                const uint32_t reg_idx = j * 16 + m * 32 + n * 4;
-                asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
-                            :: "r"(swizzle_base_addr + offset), "r"(reg[reg_idx]), "r"(reg[reg_idx + 1]), "r"(reg[reg_idx + 2]), "r"(reg[reg_idx + 3]) : "memory");
-              }
-            }
-
-            // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
-            asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
-
-            if (store_warp_id == 0 && elect_thread()) {
-              // guarantee all stmatrix operations are visible to async proxy
-              asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
-
-              // issue tma
-              asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
-                          :: "l"((const void*)&g.d_tmap2), "r"(offset_n + ((2 * i) + j) * CONFIG::TAIL_STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
-
-              // commit tma
-              asm volatile("cp.async.bulk.commit_group;\n");
-            }
-
-            // cycle through store pipe buffers
-            buf_idx += 1;
+            // commit tma
+            asm volatile("cp.async.bulk.commit_group;\n");
           }
+
+          // cycle through store pipe buffers
+          buf_idx += 1;
         }
 
         // wait for all committed tma groups to complete
         asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
         asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
-        // exit since there is no next task
         break;
-      }      
+      }
     }
   }
 
@@ -1135,11 +1131,11 @@ int main() {
     // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
     // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(4096, 4096, 4096);
 
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
-    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
+    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(8192, 8192, 8192);
 
-    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
-    // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
+    benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 4, profile>, ncu>(16384, 16384, 16384);
   }
   
   return 0;
