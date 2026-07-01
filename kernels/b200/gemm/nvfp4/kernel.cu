@@ -222,7 +222,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
   if (warpgroup_id == 0) {
     // relinquish registers
-    //asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(96));
 
     if (warp_id == 0 && elect_thread()) {
       uint32_t bitfield = 0xFFFF0000;
@@ -351,7 +351,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   } else {
     // request registers
-    // asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(208));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(256));
 
     const int store_warp_id = warp_id % 4;
     uint32_t bitfield = 0xFFFF0000;
@@ -401,16 +401,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
                         : "r"(addr));
             asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
-            // apply global scale factors
-            #pragma unroll
-            for (int i = 0; i < 64; i++) {
-              tmp[i] *= g.gs_a * g.gs_b;
-            }
-
-            // fp32 -> bf16
+            // fp32 -> bf16 + apply global scales
             #pragma unroll
             for (int i = 0; i < 32; i++) {
-              nv_bfloat162 packed = __float22bfloat162_rn({tmp[i * 2], tmp[i * 2 + 1]});
+              float a = tmp[i * 2] * g.gs_a * g.gs_b;
+              float b = tmp[i * 2 + 1] * g.gs_a * g.gs_b;
+              nv_bfloat162 packed = __float22bfloat162_rn({a, b});
               reg[(m * 64) + (n * 32) + i] = *reinterpret_cast<uint32_t*>(&packed);
             }
           }
@@ -503,16 +499,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
           }
           asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
-          // apply global scale factors
-          #pragma unroll
-          for (int m = 0; m < 64; m++) {
-            tmp[m] *= g.gs_a * g.gs_b;
-          }
-
-          // f32 -> bf16
+          // f32 -> bf16 + apply global scale factors
           #pragma unroll
           for (int m = 0; m < 32; m++) {
-            nv_bfloat162 packed = __float22bfloat162_rn({tmp[m * 2], tmp[m * 2 + 1]});
+            float a = tmp[m * 2] * g.gs_a * g.gs_b;
+            float b = tmp[m * 2 + 1] * g.gs_a * g.gs_b;
+            nv_bfloat162 packed = __float22bfloat162_rn({a, b});
             reg[m] = *reinterpret_cast<uint32_t*>(&packed);
           }
 
