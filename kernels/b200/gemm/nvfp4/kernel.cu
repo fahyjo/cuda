@@ -34,8 +34,8 @@ struct config {
   static constexpr int LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
   static constexpr int LOAD_PIPE_MBARRIERS = _LOAD_PIPE_DEPTH * 2;
 
-  static constexpr uint32_t A_PARTITION_SIZE = _BM * _LOAD_TMA_K / 2;
-  static constexpr uint32_t B_PARTITION_SIZE = (_BN / 2) * _LOAD_TMA_K / 2;
+  static constexpr uint32_t A_PARTITION_SIZE = _BM * (_LOAD_TMA_K / 2);
+  static constexpr uint32_t B_PARTITION_SIZE = (_BN / 2) * (_LOAD_TMA_K / 2);
 
   static constexpr uint32_t SFA_PARTITION_SIZE = _BM * (_LOAD_TMA_K / 16) * sizeof(__nv_fp8_e4m3);
   static constexpr uint32_t SFB_PARTITION_SIZE = (_BN / 2) * (_LOAD_TMA_K / 16) * sizeof(__nv_fp8_e4m3);
@@ -127,7 +127,7 @@ uint64_t encode_desc(uint64_t desc) {
 template<uint32_t TMA_K>
 __device__ __forceinline__
 uint64_t make_tile_desc(uint32_t addr) {
-  constexpr uint64_t SBO = 8 * TMA_K / 2;
+  constexpr uint64_t SBO = 8 * (TMA_K / 2);
   return encode_desc((uint64_t) addr)
         | (encode_desc(SBO) << 32ULL) 
         | (1ULL << 46ULL)              // fixed constant
@@ -287,7 +287,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         for (int iter_k = 0; iter_k < grid_k; iter_k++) {
           // wait on tma mbarrier
           const uint32_t tma_mbar_addr = load_pipe_mbar_addr + (buf_idx * 16);
-          mbarrier_try_wait(tma_mbar_addr, (bitfield >> 1) & 0x1);
+          mbarrier_try_wait(tma_mbar_addr, bitfield & 0x1);
 
           // issue mma
           const uint32_t a_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
@@ -314,8 +314,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
           #pragma unroll
           for (int iter_mma = 0; iter_mma < 4; iter_mma++) {
-            uint64_t a_desc = make_tile_desc<CONFIG::LOAD_TMA_K>(a_partition_addr + iter_mma * CONFIG::MMA_K / 2);
-            uint64_t b_desc = make_tile_desc<CONFIG::LOAD_TMA_K>(b_partition_addr + iter_mma * CONFIG::MMA_K / 2);
+            uint64_t a_desc = make_tile_desc<CONFIG::LOAD_TMA_K>(a_partition_addr + (iter_mma * CONFIG::MMA_K / 2));
+            uint64_t b_desc = make_tile_desc<CONFIG::LOAD_TMA_K>(b_partition_addr + (iter_mma * CONFIG::MMA_K / 2));
             uint32_t sfa_taddr = t_addr + CONFIG::BN + iter_mma * 4;
             uint32_t sfb_taddr = t_addr + CONFIG::BN + 16 + iter_mma * 8;
             asm volatile(
@@ -338,7 +338,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // flip tma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
           if (buf_idx == 0) {
-            bitfield ^= (0x1 << 1);
+            bitfield ^= 0x1;
           }
         }
 
