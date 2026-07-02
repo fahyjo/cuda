@@ -282,15 +282,16 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
           // issue tmas
           // cta 0 and cta 1 execute complete-tx operation on cta 0 tma mbarrier
+          constexpr uint16_t cta_mask = 0x0003;
           const uint32_t sfa_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE) + CONFIG::A_PARTITION_SIZE + CONFIG::B_PARTITION_SIZE;
-          const uint32_t sfb_partition_addr = sfa_partition_addr + CONFIG::SFA_PARTITION_SIZE;
+          const uint32_t sfb_partition_addr = sfa_partition_addr + CONFIG::SFA_PARTITION_SIZE + cta_rank * (CONFIG::SFB_PARTITION_SIZE / 2);
           const uint32_t sfb2_partition_addr = sfb_partition_addr + CONFIG::SFB_PARTITION_SIZE;
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
                       :: "r"(sfa_partition_addr), "l"((const void*)&g.sfa_tmap), "r"(0), "r"(iter_k * 4), "r"(task_m * 2 + cta_rank), "r"(tma_mbar_addr) : "memory");
-          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(sfb_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"(iter_k * 4), "r"(task_n * 2), "r"(tma_mbar_addr) : "memory");
-          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(sfb2_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"(iter_k * 4), "r"(task_n * 2 + 1), "r"(tma_mbar_addr) : "memory");
+          asm volatile("cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
+                      :: "r"(sfb_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"((iter_k * 4) + (cta_rank * 2)), "r"(task_n * 2), "r"(tma_mbar_addr), "h"(cta_mask) : "memory");
+          asm volatile("cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
+                      :: "r"(sfb2_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"((iter_k * 4) + (cta_rank * 2)), "r"(task_n * 2 + 1), "r"(tma_mbar_addr), "h"(cta_mask) : "memory");
 
           // flip mma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
@@ -654,13 +655,13 @@ __host__ void init_2d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
   ));
 }
 
-__host__ void init_sf_tensor_map(CUtensorMap* tmap, __nv_fp8_e4m3* ptr, uint64_t M, uint64_t K) {
+__host__ void init_sf_tensor_map(CUtensorMap* tmap, __nv_fp8_e4m3* ptr, uint64_t M, uint64_t K, uint32_t num_atoms) {
   constexpr uint32_t tensor_rank = 3;
 
   const uint64_t global_dim[tensor_rank] = {256, K/64, M/128};
   const uint64_t global_strides[tensor_rank-1] = {512, (K/64)*512};
 
-  const uint32_t box_dim[tensor_rank] = {256, 4, 1};
+  const uint32_t box_dim[tensor_rank] = {256, num_atoms, 1};
   const uint32_t element_strides[tensor_rank] = {1, 1, 1};
 
   CHECK_CU(cuTensorMapEncodeTiled(
@@ -766,11 +767,11 @@ __host__ void benchmark(int M, int N, int K) {
     b_tmaps.push_back(b_tmap);
 
     CUtensorMap sfa_tmap;
-    init_sf_tensor_map(&sfa_tmap, sfa_ptrs[i], M, K);
+    init_sf_tensor_map(&sfa_tmap, sfa_ptrs[i], M, K, 4);
     sfa_tmaps.push_back(sfa_tmap);
 
     CUtensorMap sfb_tmap;
-    init_sf_tensor_map(&sfb_tmap, sfb_ptrs[i], N, K);
+    init_sf_tensor_map(&sfb_tmap, sfb_ptrs[i], N, K, 2);
     sfb_tmaps.push_back(sfb_tmap);
 
     CUtensorMap d_tmap;
