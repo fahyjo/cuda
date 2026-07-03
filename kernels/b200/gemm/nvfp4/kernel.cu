@@ -394,12 +394,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const auto [task_m, task_n] = compute_task_coords(task_id);
       const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
-      const uint32_t offset_n = (task_n * CONFIG::BN);
+      const uint32_t offset_n = task_n * CONFIG::BN;
 
       // wait on compute mbarrier
       const uint32_t compute_mbar_addr = compute_pipe_mbar_addr;
-      mbarrier_try_wait(compute_mbar_addr, (bitfield >> 1) & 0x1);
-      bitfield ^= (0x1 << 1);
+      mbarrier_try_wait(compute_mbar_addr, bitfield & 0x1);
+      bitfield ^= 0x1;
 
       // there is another task
       if (task_id + NUM_CLUSTERS < num_tasks) {
@@ -411,7 +411,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t row = (cta_rank * 128) + (store_warp_id * 32) + (m * 16);
 
           #pragma unroll
-          for (int n = 0; n < CONFIG::BN / 128; n++) {
+          for (int n = 0; n < 2; n++) {
             const uint32_t col = n * 128;
             const uint32_t addr = t_addr + (row << 16) + col;
 
