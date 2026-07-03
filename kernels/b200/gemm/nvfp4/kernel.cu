@@ -448,7 +448,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
 
         // guarantee tmem is completely drained before signaling that it is safe to accumulate into tmem
-        asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
+        asm volatile("bar.sync %0, %1;\n" :: "r"(1), "n"(WARPGROUP_SIZE) : "memory");
 
         // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
         if (store_warp_id == 0 && elect_thread()) {
@@ -461,7 +461,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         for (int i = 0; i < CONFIG::BN / CONFIG::STORE_TMA_K; i++) {
           // wait until there is only one open, committed tma group
           asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(CONFIG::STORE_PIPE_DEPTH - 1) : "memory");
-          asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
+          asm volatile("bar.sync %0, %1;\n" :: "r"(1), "n"(WARPGROUP_SIZE) : "memory");
 
           const uint32_t store_buf_base_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
           const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
@@ -485,7 +485,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           }
 
           // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
-          asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
+          asm volatile("bar.sync %0, %1;\n" :: "r"(1), "n"(WARPGROUP_SIZE) : "memory");
 
           // smem -> gmem
           if (store_warp_id == 0 && elect_thread()) {
@@ -506,7 +506,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // wait for all committed tma groups to complete
         asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
-        asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
+        asm volatile("bar.sync %0, %1;\n" :: "r"(1), "n"(WARPGROUP_SIZE) : "memory");
       } else {
         uint32_t buf_idx = 0;
         for (int i = 0; i < CONFIG::BN / CONFIG::STORE_TMA_K; i++) {
@@ -565,7 +565,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           }
 
           // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
-          asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
+          asm volatile("bar.sync %0, %1;\n" :: "r"(1), "n"(WARPGROUP_SIZE) : "memory");
 
           // smem -> gmem
           if (store_warp_id == 0 && elect_thread()) {
@@ -586,7 +586,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // wait for all committed tma groups to complete
         asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
-        asm volatile("bar.sync %0, %1;\n" :: "r"(warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
+        asm volatile("bar.sync %0, %1;\n" :: "r"(1), "n"(WARPGROUP_SIZE) : "memory");
 
         break;
       }
