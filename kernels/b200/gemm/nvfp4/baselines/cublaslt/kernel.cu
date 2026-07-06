@@ -9,8 +9,9 @@
 #include "util.cuh"
 
 
-namespace util = bench::util;
 namespace linalg = bench::linalg;
+namespace quantize = bench::quantize;
+namespace util = bench::util;
 
 
 struct CublasLtGemm {
@@ -114,7 +115,7 @@ void benchmark(int M, int N, int K) {
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
   const size_t cache_footprint = (((size_t(M) + size_t(N)) * K) >> 1)
-                               + ((size_t(M) + size_t(N)) * (K / util::nvfp4::BLOCK) * sizeof(__nv_fp8_e4m3))
+                               + ((size_t(M) + size_t(N)) * (K / quantize::nvfp4::BLOCK) * sizeof(__nv_fp8_e4m3))
                                + (size_t(M) * N * sizeof(__nv_bfloat16));
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const int buf_count = (cache_footprint > min_cache_footprint) ? 1 : int(min_cache_footprint / cache_footprint) + 1;
@@ -132,8 +133,8 @@ void benchmark(int M, int N, int K) {
   size_t size_a = size_t(M) * K;
   size_t size_b = size_t(N) * K;
   size_t size_d = size_t(M) * N;
-  size_t size_sfa = size_t(M) * (K / util::nvfp4::BLOCK);
-  size_t size_sfb = size_t(N) * (K / util::nvfp4::BLOCK);
+  size_t size_sfa = size_t(M) * (K / quantize::nvfp4::BLOCK);
+  size_t size_sfb = size_t(N) * (K / quantize::nvfp4::BLOCK);
   for (int i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&a_f32_ptrs[i], size_a * sizeof(float)));
     CHECK_CUDA(cudaMalloc(&b_f32_ptrs[i], size_b * sizeof(float)));
@@ -165,8 +166,8 @@ void benchmark(int M, int N, int K) {
   std::vector<float> gs_a(buf_count);
   std::vector<float> gs_b(buf_count);
   for (int i = 0; i < buf_count; i++) {
-    gs_a[i] = util::quantize(a_f32_ptrs[i], M, K, a_nvfp4_ptrs[i], sfa_ptrs[i]);
-    gs_b[i] = util::quantize(b_f32_ptrs[i], N, K, b_nvfp4_ptrs[i], sfb_ptrs[i]);
+    gs_a[i] = quantize::nvfp4::quantize(a_f32_ptrs[i], M, K, a_nvfp4_ptrs[i], sfa_ptrs[i]);
+    gs_b[i] = quantize::nvfp4::quantize(b_f32_ptrs[i], N, K, b_nvfp4_ptrs[i], sfb_ptrs[i]);
   }
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Quantized inputs" << std::endl;
