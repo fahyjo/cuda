@@ -238,6 +238,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
       uint32_t bitfield = 0xFFFF0000;
       uint32_t buf_idx = 0;
 
+      // create cache policy
+      uint64_t cache_policy;
+      constexpr float fraction = 1.0f;
+      asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
+
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
         const auto [task_m, task_n] = compute_task_coords(task_id);
         const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
@@ -257,10 +262,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // cta 0 and cta 1 execute complete-tx operation on cta 0 tma mbarrier
           const uint32_t a_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
           const uint32_t b_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE;
-          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(a_partition_addr), "l"((const void*)&g.a_tmap), "r"(0), "r"(offset_m), "r"(iter_k), "r"(tma_mbar_addr) : "memory");
-          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(b_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n), "r"(iter_k), "r"(tma_mbar_addr) : "memory");
+          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
+                      :: "r"(a_partition_addr), "l"((const void*)&g.a_tmap), "r"(0), "r"(offset_m), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
+                      :: "r"(b_partition_addr), "l"((const void*)&g.b_tmap), "r"(0), "r"(offset_n), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
 
           // flip mma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
@@ -272,6 +277,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
     } else if (warp_id == 1 && elect_thread()) {
       uint32_t bitfield = 0xFFFF0000;
       uint32_t buf_idx = 0;
+
+      // create cache policy
+      uint64_t cache_policy;
+      constexpr float fraction = 1.0f;
+      asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
         const auto [task_m, task_n] = compute_task_coords(task_id);
@@ -292,12 +302,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t sfa_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE) + CONFIG::A_PARTITION_SIZE + CONFIG::B_PARTITION_SIZE;
           const uint32_t sfb_partition_addr = sfa_partition_addr + CONFIG::SFA_PARTITION_SIZE + cta_rank * (CONFIG::SFB_PARTITION_SIZE / 2);
           const uint32_t sfb2_partition_addr = sfb_partition_addr + CONFIG::SFB_PARTITION_SIZE;
-          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5];\n"
-                      :: "r"(sfa_partition_addr), "l"((const void*)&g.sfa_tmap), "r"(0), "r"(iter_k * 4), "r"(task_m * 2 + cta_rank), "r"(tma_mbar_addr) : "memory");
-          asm volatile("cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                      :: "r"(sfb_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"((iter_k * 4) + (cta_rank * 2)), "r"(task_n * 2), "r"(tma_mbar_addr), "h"(cta_mask) : "memory");
-          asm volatile("cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster.cta_group::2 [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                      :: "r"(sfb2_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"((iter_k * 4) + (cta_rank * 2)), "r"(task_n * 2 + 1), "r"(tma_mbar_addr), "h"(cta_mask) : "memory");
+          asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
+                      :: "r"(sfa_partition_addr), "l"((const void*)&g.sfa_tmap), "r"(0), "r"(iter_k * 4), "r"(task_m * 2 + cta_rank), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+          asm volatile("cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6, %7;\n"
+                      :: "r"(sfb_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"((iter_k * 4) + (cta_rank * 2)), "r"(task_n * 2), "r"(tma_mbar_addr), "h"(cta_mask), "l"(cache_policy) : "memory");
+          asm volatile("cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6, %7;\n"
+                      :: "r"(sfb2_partition_addr), "l"((const void*)&g.sfb_tmap), "r"(0), "r"((iter_k * 4) + (cta_rank * 2)), "r"(task_n * 2 + 1), "r"(tma_mbar_addr), "h"(cta_mask), "l"(cache_policy) : "memory");
 
           // flip mma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
