@@ -5,9 +5,15 @@
 #include <chrono>
 #include <iostream>
 #include <thread>
+#include "linalg.cuh"
 #include "macros.cuh"
 #include "sampler.cuh"
+#include "quantize.cuh"
 #include "util.cuh"
+
+namespace linalg = bench::linalg;
+namespace quantize = bench::quantize;
+namespace util = bench::util;
 
 static constexpr int WARP_SIZE = 32;
 static constexpr int WARPGROUP_SIZE = WARP_SIZE * 4;
@@ -388,6 +394,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(256));
 
+    // create cache policy
+    uint64_t cache_policy;
+    constexpr float fraction = 1.0f;
+    asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
+
     const int store_warp_id = warp_id % 4;
     uint32_t bitfield = 0xFFFF0000;
 
@@ -493,8 +504,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
             asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
 
             // issue tma
-            asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
-                        :: "l"((const void*)&g.d_tmap), "r"(offset_n + i * CONFIG::STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
+            asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2}], [%3], %4;\n"
+                        :: "l"((const void*)&g.d_tmap), "r"(offset_n + i * CONFIG::STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
             
             // commit tma
             asm volatile("cp.async.bulk.commit_group;\n");
@@ -573,8 +584,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
             asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
 
             // issue tma
-            asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group [%0, {%1, %2}], [%3];\n"
-                        :: "l"((const void*)&g.d_tmap), "r"(offset_n + i * CONFIG::STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr) : "memory");
+            asm volatile("cp.async.bulk.tensor.2d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2}], [%3], %4;\n"
+                        :: "l"((const void*)&g.d_tmap), "r"(offset_n + i * CONFIG::STORE_TMA_K), "r"(offset_m), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
 
             // commit tma
             asm volatile("cp.async.bulk.commit_group;\n");
@@ -690,7 +701,9 @@ __host__ void benchmark(int M, int N, int K) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = 0.5 * (size_t(M) * K + size_t(N) * K) + sizeof(__nv_bfloat16) * (size_t(M) * N);
+  const size_t cache_footprint = (((size_t(M) + size_t(N)) * K) >> 1)
+                               + ((size_t(M) + size_t(N)) * (K / quantize::nvfp4::BLOCK) * sizeof(__nv_fp8_e4m3))
+                               + (size_t(M) * N * sizeof(__nv_bfloat16));
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const int buf_count = (cache_footprint > min_cache_footprint) ? 1 : int(min_cache_footprint / cache_footprint) + 1;
 
@@ -707,8 +720,8 @@ __host__ void benchmark(int M, int N, int K) {
   size_t size_a = size_t(M) * K;
   size_t size_b = size_t(N) * K;
   size_t size_d = size_t(M) * N;
-  size_t size_sfa = size_t(M) * (K / nvfp4::BLOCK);
-  size_t size_sfb = size_t(N) * (K / nvfp4::BLOCK);
+  size_t size_sfa = size_t(M) * (K / quantize::nvfp4::BLOCK);
+  size_t size_sfb = size_t(N) * (K / quantize::nvfp4::BLOCK);
   for (int i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&a_f32_ptrs[i], size_a * sizeof(float)));
     CHECK_CUDA(cudaMalloc(&b_f32_ptrs[i], size_b * sizeof(float)));
@@ -724,15 +737,15 @@ __host__ void benchmark(int M, int N, int K) {
   // initialize device memory with random values
   uint64_t seed = 2024;
   for (int i = 0; i < buf_count; i++) {
-    fill<float, FillMode::UNIFORM>(a_f32_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
-    fill<float, FillMode::UNIFORM>(b_f32_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
-    fill<__nv_fp4x2_e2m1, FillMode::CONSTANT>(a_nvfp4_ptrs[i], size_a >> 1, 0.0f);
-    fill<__nv_fp4x2_e2m1, FillMode::CONSTANT>(b_nvfp4_ptrs[i], size_b >> 1, 0.0f);
-    fill<__nv_fp8_e4m3, FillMode::CONSTANT>(sfa_ptrs[i], size_sfa, 0.0f);
-    fill<__nv_fp8_e4m3, FillMode::CONSTANT>(sfb_ptrs[i], size_sfb, 0.0f);
-    fill<__nv_bfloat16, FillMode::CONSTANT>(d_ptrs[i], size_d, 0.0f);
+    util::fill<float, util::FillMode::UNIFORM>(a_f32_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
+    util::fill<float, util::FillMode::UNIFORM>(b_f32_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
+    util::fill<__nv_fp4x2_e2m1, util::FillMode::CONSTANT>(a_nvfp4_ptrs[i], size_a >> 1, 0.0f);
+    util::fill<__nv_fp4x2_e2m1, util::FillMode::CONSTANT>(b_nvfp4_ptrs[i], size_b >> 1, 0.0f);
+    util::fill<__nv_fp8_e4m3, util::FillMode::CONSTANT>(sfa_ptrs[i], size_sfa, 0.0f);
+    util::fill<__nv_fp8_e4m3, util::FillMode::CONSTANT>(sfb_ptrs[i], size_sfb, 0.0f);
+    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(d_ptrs[i], size_d, 0.0f);
   }
-  fill<__nv_bfloat16, FillMode::CONSTANT>(ref_ptr, size_d, 0.0f);
+  util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(ref_ptr, size_d, 0.0f);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
@@ -740,14 +753,14 @@ __host__ void benchmark(int M, int N, int K) {
   std::vector<float> gs_a(buf_count);
   std::vector<float> gs_b(buf_count);
   for (int i = 0; i < buf_count; i++) {
-    gs_a[i] = quantize(a_f32_ptrs[i], M, K, a_nvfp4_ptrs[i], sfa_ptrs[i]);
-    gs_b[i] = quantize(b_f32_ptrs[i], N, K, b_nvfp4_ptrs[i], sfb_ptrs[i]);
+    gs_a[i] = quantize::nvfp4::quantize(a_f32_ptrs[i], M, K, a_nvfp4_ptrs[i], sfa_ptrs[i]);
+    gs_b[i] = quantize::nvfp4::quantize(b_f32_ptrs[i], N, K, b_nvfp4_ptrs[i], sfb_ptrs[i]);
   }
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Quantized inputs" << std::endl;
 
   // compute reference GEMM on device
-  reference_gemm_nvfp4(a_nvfp4_ptrs[0], b_nvfp4_ptrs[0], sfa_ptrs[0], sfb_ptrs[0], ref_ptr, M, N, K, gs_a[0], gs_b[0]);
+  linalg::nvfp4::reference_gemm(a_nvfp4_ptrs[0], b_nvfp4_ptrs[0], sfa_ptrs[0], sfb_ptrs[0], ref_ptr, M, N, K, gs_a[0], gs_b[0]);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Computed reference GEMM on device" << std::endl;
 
@@ -793,9 +806,9 @@ __host__ void benchmark(int M, int N, int K) {
   CHECK_CUDA(cudaStreamCreate(&stream));
 
   // prepare kernel launch config
-  dim3 grid(NUM_CLUSTERS * CLUSTER_SIZE);   // NUM_CLUSTERS clusters of CLUSTER_SIZE CTAs
+  dim3 grid(NUM_CLUSTERS * CLUSTER_SIZE);
   dim3 block(CTA_SIZE);
-  LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
   // iters
   constexpr int warmup_iters = NCU ? 0 : 10;
@@ -810,7 +823,6 @@ __host__ void benchmark(int M, int N, int K) {
     int idx = i % buf_count;
     cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]);
   }
-  CHECK_CUDA(cudaStreamSynchronize(stream));
   if constexpr (!NCU) {
     sampler.stop();
     sampler.report("[warmup]");
@@ -848,7 +860,7 @@ __host__ void benchmark(int M, int N, int K) {
   std::cout << "Average Throughput: " << tflops << " TFLOPs" << std::endl;
 
   // verify results
-  check_correctness(d_ptrs[0], ref_ptr, size_d);
+  util::check_correctness(d_ptrs[0], ref_ptr, size_d);
 
   // clean up
   CHECK_CUDA(cudaEventDestroy(start));
