@@ -216,7 +216,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     // guarantee mbarrier init visible to async proxy in cluster
     asm volatile("fence.proxy.async.shared::cluster;\n" ::: "memory");
-  } else if (warp_id == 1) {
+  } else if (warp_id == 4) {
     // allocate tmem
     const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(tmem_addr));
     asm volatile("tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%0], %1;\n" :: "r"(addr), "r"(CONFIG::BN * 2));
@@ -605,6 +605,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
           buf_idx += 1;
         }
 
+        // deallocate tmem
+        if (warp_id == 4) {
+          asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(t_addr), "r"(CONFIG::BN * 2));
+        }
+
         // wait for all committed tma groups to complete
         asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
         asm volatile("bar.sync %0, %1;\n" :: "r"(1), "n"(WARPGROUP_SIZE) : "memory");
@@ -612,15 +617,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
         break;
       }
     }
-  }
-
-  // cluster sync
-  asm volatile("barrier.cluster.arrive.relaxed.aligned;\n");
-  asm volatile("barrier.cluster.wait.acquire.aligned;\n");
-
-  // deallocate tmem
-  if (warp_id == 1) {
-    asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(t_addr), "r"(CONFIG::BN * 2));
   }
 }
 
@@ -816,7 +812,11 @@ __host__ void benchmark(int M, int N, int K) {
   CHECK_CUDA(cudaStreamCreate(&stream));
 
   // prepare kernel launch config
-  dim3 grid(NUM_CLUSTERS * CLUSTER_SIZE);
+  const int problem_size = M * N;
+  const int task_size = 2 * CONFIG::BM * CONFIG::BN;
+  const int num_tasks = problem_size / task_size;
+  const int num_clusters = std::min(num_tasks, NUM_CLUSTERS);
+  dim3 grid(num_clusters * CLUSTER_SIZE);
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
