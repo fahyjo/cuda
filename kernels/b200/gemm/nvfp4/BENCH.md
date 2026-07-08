@@ -10,6 +10,1488 @@ baseline (`baselines/cublaslt/BENCH.md`) for the matching warmup config.
 
 Sections are ordered newest first.
 
+# new task->coord mapping (evict_last, no final cluster barrier)
+
+## Overview
+
+Per-run throughput (TFLOPS), all `make bench` invocations.
+
+### 10 Warmup Iterations
+
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|------------|
+| 1024        | 333.908 | 334.624 | 334.025 | 332.436 | 336.926 | 334.384  | 92.4       |
+| 2048        | 2020.29 | 1988.41 | 2006.17 | 2014.52 | 1950.41 | 1995.960 | 83.2       |
+| 4096        | 4417.51 | 4479.94 | 4481.21 | 4460.31 | 4430.68 | 4453.930 | 89.5       |
+| 8192        | 5832.75 | 5790.24 | 5885.36 | 5697.91 | 5792.77 | 5799.806 | 95.3       |
+| 16384       | 5643.44 | 5471.13 | 5904.03 | 5462.62 | 5598.17 | 5615.878 | 94.0       |
+
+### 500 Warmup Iterations
+
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|------------|
+| 1024        | 334.241 | 321.372 | 337.978 | 334.841 | 332.832 | 332.253  | 88.5       |
+| 2048        | 2009.17 | 1997.44 | 2018.84 | 2030.68 | 2058.55 | 2022.936 | 81.5       |
+| 4096        | 4445.4  | 4463.09 | 4452.77 | 4458.64 | 4622.37 | 4488.454 | 89.6       |
+| 8192        | 5010.91 | 4615.03 | 5455.39 | 5021.93 | 5156.77 | 5052.006 | 94.3       |
+| 16384       | 5160.08 | 5030.44 | 5144.71 | 5229.06 | 5319.73 | 5176.804 | 94.4       |
+
+## 10 Warmup Iterations
+
+Averaged over 5 runs (`make bench`), 10 warmup iterations, uniform distribution [-1, 1].
+
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|------------|
+| 1024        | 333.908 | 334.624 | 334.025 | 332.436 | 336.926 | 334.384  | 92.4       |
+| 2048        | 2020.29 | 1988.41 | 2006.17 | 2014.52 | 1950.41 | 1995.960 | 83.2       |
+| 4096        | 4417.51 | 4479.94 | 4481.21 | 4460.31 | 4430.68 | 4453.930 | 89.5       |
+| 8192        | 5832.75 | 5790.24 | 5885.36 | 5697.91 | 5792.77 | 5799.806 | 95.3       |
+| 16384       | 5643.44 | 5471.13 | 5904.03 | 5462.62 | 5598.17 | 5615.878 | 94.0       |
+
+### Run 1 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 227.617 W min 227.617 W max 227.617 W (1 samples)
+[warmup] Temp: avg 28 C min 28 C max 28 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 227.617 W min 227.617 W max 227.617 W (1 samples)
+[benchmark] Temp: avg 28 C min 28 C max 28 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.43136 us
+Average Throughput: 333.908 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 249.826 W min 249.826 W max 249.826 W (1 samples)
+[warmup] Temp: avg 28 C min 28 C max 28 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (2 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (2 samples)
+[benchmark] Power: avg 249.826 W min 249.826 W max 249.826 W (2 samples)
+[benchmark] Temp: avg 28 C min 28 C max 28 C (2 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.50368 us
+Average Throughput: 2020.29 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 279.062 W min 279.062 W max 279.062 W (1 samples)
+[warmup] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
+[benchmark] Power: avg 279.062 W min 279.062 W max 279.062 W (3 samples)
+[benchmark] Temp: avg 30 C min 30 C max 30 C (3 samples)
+[benchmark] Throttle: none
+Average Runtime: 31.1123 us
+Average Throughput: 4417.51 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 421.302 W min 421.302 W max 421.302 W (1 samples)
+[warmup] Temp: avg 32 C min 32 C max 32 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (18 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (18 samples)
+[benchmark] Power: avg 421.302 W min 421.302 W max 421.302 W (18 samples)
+[benchmark] Temp: avg 32 C min 32 C max 32 C (18 samples)
+[benchmark] Throttle: none
+Average Runtime: 188.507 us
+Average Throughput: 5832.75 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 429.771 W min 429.771 W max 429.771 W (1 samples)
+[warmup] Temp: avg 34 C min 34 C max 34 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 177 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (145 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (145 samples)
+[benchmark] Power: avg 459.614 W min 429.771 W max 480.087 W (145 samples)
+[benchmark] Temp: avg 36.3448 C min 34 C max 38 C (145 samples)
+[benchmark] Throttle: none
+Average Runtime: 1558.64 us
+Average Throughput: 5643.44 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 2 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 213.179 W min 213.179 W max 213.179 W (1 samples)
+[warmup] Temp: avg 31 C min 31 C max 31 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 213.179 W min 213.179 W max 213.179 W (1 samples)
+[benchmark] Temp: avg 31 C min 31 C max 31 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.4176 us
+Average Throughput: 334.624 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 242.117 W min 242.117 W max 242.117 W (1 samples)
+[warmup] Temp: avg 31 C min 31 C max 31 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 242.117 W min 242.117 W max 242.117 W (1 samples)
+[benchmark] Temp: avg 31 C min 31 C max 31 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.64 us
+Average Throughput: 1988.41 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 268.896 W min 268.896 W max 268.896 W (1 samples)
+[warmup] Temp: avg 34 C min 34 C max 34 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
+[benchmark] Power: avg 268.896 W min 268.896 W max 268.896 W (3 samples)
+[benchmark] Temp: avg 34 C min 34 C max 34 C (3 samples)
+[benchmark] Throttle: none
+Average Runtime: 30.6787 us
+Average Throughput: 4479.94 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 412.983 W min 412.983 W max 412.983 W (1 samples)
+[warmup] Temp: avg 36 C min 36 C max 36 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (18 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (18 samples)
+[benchmark] Power: avg 412.983 W min 412.983 W max 412.983 W (18 samples)
+[benchmark] Temp: avg 36 C min 36 C max 36 C (18 samples)
+[benchmark] Throttle: none
+Average Runtime: 189.891 us
+Average Throughput: 5790.24 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 423.158 W min 423.158 W max 423.158 W (1 samples)
+[warmup] Temp: avg 37 C min 37 C max 37 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 185 J
+[benchmark] SM Clock: avg 1882.49 MHz min 1237 MHz max 1965 MHz (150 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (150 samples)
+[benchmark] Power: avg 455.937 W min 423.158 W max 526.127 W (150 samples)
+[benchmark] Temp: avg 41.42 C min 37 C max 44 C (150 samples)
+[benchmark] Throttle: none
+Average Runtime: 1607.73 us
+Average Throughput: 5471.13 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 3 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 191.097 W min 191.097 W max 191.097 W (1 samples)
+[warmup] Temp: avg 29 C min 29 C max 29 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 191.097 W min 191.097 W max 191.097 W (1 samples)
+[benchmark] Temp: avg 29 C min 29 C max 29 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.42912 us
+Average Throughput: 334.025 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: (no samples)
+[warmup] Mem Clock: (no samples)
+[warmup] Power: (no samples)
+[warmup] Temp: (no samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 199.494 W min 199.494 W max 199.494 W (1 samples)
+[benchmark] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.56352 us
+Average Throughput: 2006.17 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: (no samples)
+[warmup] Mem Clock: (no samples)
+[warmup] Power: (no samples)
+[warmup] Temp: (no samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 231.369 W min 231.369 W max 231.369 W (1 samples)
+[benchmark] Temp: avg 32 C min 32 C max 32 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 30.6701 us
+Average Throughput: 4481.21 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: (no samples)
+[warmup] Mem Clock: (no samples)
+[warmup] Power: (no samples)
+[warmup] Temp: (no samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (10 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (10 samples)
+[benchmark] Power: avg 375.152 W min 375.152 W max 375.152 W (10 samples)
+[benchmark] Temp: avg 34 C min 34 C max 34 C (10 samples)
+[benchmark] Throttle: none
+Average Runtime: 186.821 us
+Average Throughput: 5885.36 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: (no samples)
+[warmup] Mem Clock: (no samples)
+[warmup] Power: (no samples)
+[warmup] Temp: (no samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 114 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (85 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (85 samples)
+[benchmark] Power: avg 414.628 W min 381.199 W max 450.503 W (85 samples)
+[benchmark] Temp: avg 39 C min 39 C max 39 C (85 samples)
+[benchmark] Throttle: none
+Average Runtime: 1489.84 us
+Average Throughput: 5904.03 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 4 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 230.597 W min 230.597 W max 230.597 W (1 samples)
+[warmup] Temp: avg 27 C min 27 C max 27 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (2 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (2 samples)
+[benchmark] Power: avg 230.597 W min 230.597 W max 230.597 W (2 samples)
+[benchmark] Temp: avg 27 C min 27 C max 27 C (2 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.45984 us
+Average Throughput: 332.436 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 239.785 W min 239.785 W max 239.785 W (1 samples)
+[warmup] Temp: avg 28 C min 28 C max 28 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 243.493 W min 243.493 W max 243.493 W (1 samples)
+[benchmark] Temp: avg 28 C min 28 C max 28 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.528 us
+Average Throughput: 2014.52 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 270.393 W min 270.393 W max 270.393 W (1 samples)
+[warmup] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 27 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
+[benchmark] Power: avg 270.393 W min 270.393 W max 270.393 W (4 samples)
+[benchmark] Temp: avg 30 C min 30 C max 30 C (4 samples)
+[benchmark] Throttle: none
+Average Runtime: 30.8138 us
+Average Throughput: 4460.31 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 33 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 413.197 W min 413.197 W max 413.197 W (1 samples)
+[warmup] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (18 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (18 samples)
+[benchmark] Power: avg 404.181 W min 404.181 W max 404.181 W (18 samples)
+[benchmark] Temp: avg 30 C min 30 C max 30 C (18 samples)
+[benchmark] Throttle: none
+Average Runtime: 192.968 us
+Average Throughput: 5697.91 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 32 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 419.92 W min 419.92 W max 419.92 W (1 samples)
+[warmup] Temp: avg 32 C min 32 C max 32 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 170 J
+[benchmark] SM Clock: avg 1849.59 MHz min 1162 MHz max 1965 MHz (152 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (152 samples)
+[benchmark] Power: avg 442.347 W min 419.92 W max 456.575 W (152 samples)
+[benchmark] Temp: avg 36.2368 C min 32 C max 39 C (152 samples)
+[benchmark] Throttle: none
+Average Runtime: 1610.23 us
+Average Throughput: 5462.62 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 5 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 25 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 229.554 W min 229.554 W max 229.554 W (1 samples)
+[warmup] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 229.554 W min 229.554 W max 229.554 W (1 samples)
+[benchmark] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.37376 us
+Average Throughput: 336.926 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 253.318 W min 253.318 W max 253.318 W (1 samples)
+[warmup] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 253.318 W min 253.318 W max 253.318 W (1 samples)
+[benchmark] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.80832 us
+Average Throughput: 1950.41 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 31 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 280.713 W min 280.713 W max 280.713 W (1 samples)
+[warmup] Temp: avg 33 C min 33 C max 33 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
+[benchmark] Power: avg 280.713 W min 280.713 W max 280.713 W (4 samples)
+[benchmark] Temp: avg 33 C min 33 C max 33 C (4 samples)
+[benchmark] Throttle: none
+Average Runtime: 31.0198 us
+Average Throughput: 4430.68 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 422.074 W min 422.074 W max 422.074 W (1 samples)
+[warmup] Temp: avg 35 C min 35 C max 35 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (19 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (19 samples)
+[benchmark] Power: avg 414.78 W min 411.414 W max 422.074 W (19 samples)
+[benchmark] Temp: avg 33.7368 C min 33 C max 35 C (19 samples)
+[benchmark] Throttle: none
+Average Runtime: 189.808 us
+Average Throughput: 5792.77 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 426.677 W min 426.677 W max 426.677 W (1 samples)
+[warmup] Temp: avg 36 C min 36 C max 36 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 184 J
+[benchmark] SM Clock: avg 1783.42 MHz min 1237 MHz max 1965 MHz (148 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (148 samples)
+[benchmark] Power: avg 452.863 W min 426.677 W max 503.64 W (148 samples)
+[benchmark] Temp: avg 35.973 C min 34 C max 42 C (148 samples)
+[benchmark] Throttle: SwPowerCap
+Average Runtime: 1571.24 us
+Average Throughput: 5598.17 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+---
+
+## 500 Warmup Iterations
+
+Averaged over 5 runs (`make bench`), 500 warmup iterations, uniform distribution [-1, 1].
+
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|------------|
+| 1024        | 334.241 | 321.372 | 337.978 | 334.841 | 332.832 | 332.253  | 88.5       |
+| 2048        | 2009.17 | 1997.44 | 2018.84 | 2030.68 | 2058.55 | 2022.936 | 81.5       |
+| 4096        | 4445.4  | 4463.09 | 4452.77 | 4458.64 | 4622.37 | 4488.454 | 89.6       |
+| 8192        | 5010.91 | 4615.03 | 5455.39 | 5021.93 | 5156.77 | 5052.006 | 94.3       |
+| 16384       | 5160.08 | 5030.44 | 5144.71 | 5229.06 | 5319.73 | 5176.804 | 94.4       |
+
+### Run 1 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 252.334 W min 252.334 W max 252.334 W (1 samples)
+[warmup] Temp: avg 45 C min 45 C max 45 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 252.334 W min 252.334 W max 252.334 W (1 samples)
+[benchmark] Temp: avg 45 C min 45 C max 45 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.42496 us
+Average Throughput: 334.241 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 267.442 W min 267.442 W max 267.442 W (1 samples)
+[warmup] Temp: avg 45 C min 45 C max 45 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 267.442 W min 267.442 W max 267.442 W (1 samples)
+[benchmark] Temp: avg 45 C min 45 C max 45 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.55072 us
+Average Throughput: 2009.17 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 299.3 W min 299.3 W max 299.3 W (1 samples)
+[warmup] Temp: avg 48 C min 48 C max 48 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
+[benchmark] Power: avg 299.3 W min 299.3 W max 299.3 W (3 samples)
+[benchmark] Temp: avg 48 C min 48 C max 48 C (3 samples)
+[benchmark] Throttle: none
+Average Runtime: 30.9171 us
+Average Throughput: 4445.4 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 444.738 W min 444.738 W max 444.738 W (1 samples)
+[warmup] Temp: avg 50 C min 50 C max 50 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 68 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (94 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (94 samples)
+[benchmark] Power: avg 453.93 W min 444.738 W max 454.67 W (94 samples)
+[benchmark] Temp: avg 48.1489 C min 48 C max 50 C (94 samples)
+[benchmark] Throttle: none
+Average Runtime: 219.423 us
+Average Throughput: 5010.91 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 455.096 W min 455.096 W max 455.096 W (1 samples)
+[warmup] Temp: avg 51 C min 51 C max 51 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 979 J
+[benchmark] SM Clock: avg 1356.62 MHz min 1170 MHz max 1965 MHz (926 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (926 samples)
+[benchmark] Power: avg 723.066 W min 455.096 W max 972.447 W (926 samples)
+[benchmark] Temp: avg 58.4071 C min 49 C max 61 C (926 samples)
+[benchmark] Throttle: SwPowerCap
+Average Runtime: 1704.64 us
+Average Throughput: 5160.08 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 2 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 257.699 W min 257.699 W max 257.699 W (1 samples)
+[warmup] Temp: avg 34 C min 34 C max 34 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 257.699 W min 257.699 W max 257.699 W (1 samples)
+[benchmark] Temp: avg 34 C min 34 C max 34 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.68224 us
+Average Throughput: 321.372 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 28 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 261.198 W min 261.198 W max 261.198 W (1 samples)
+[warmup] Temp: avg 34 C min 34 C max 34 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 265.288 W min 265.288 W max 265.288 W (1 samples)
+[benchmark] Temp: avg 34 C min 34 C max 34 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.60096 us
+Average Throughput: 1997.44 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 293.354 W min 293.354 W max 293.354 W (1 samples)
+[warmup] Temp: avg 37 C min 37 C max 37 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
+[benchmark] Power: avg 293.354 W min 293.354 W max 293.354 W (4 samples)
+[benchmark] Temp: avg 37 C min 37 C max 37 C (4 samples)
+[benchmark] Throttle: none
+Average Runtime: 30.7946 us
+Average Throughput: 4463.09 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 35 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 434.319 W min 434.319 W max 434.319 W (1 samples)
+[warmup] Temp: avg 38 C min 38 C max 38 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 117 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (74 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (74 samples)
+[benchmark] Power: avg 447.266 W min 447.266 W max 447.266 W (74 samples)
+[benchmark] Temp: avg 38 C min 38 C max 38 C (74 samples)
+[benchmark] Throttle: none
+Average Runtime: 238.246 us
+Average Throughput: 4615.03 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 436.167 W min 436.167 W max 436.167 W (1 samples)
+[warmup] Temp: avg 40 C min 40 C max 40 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 904 J
+[benchmark] SM Clock: avg 1241.74 MHz min 1170 MHz max 1965 MHz (827 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (827 samples)
+[benchmark] Power: avg 741.08 W min 436.167 W max 1017.62 W (827 samples)
+[benchmark] Temp: avg 49.1681 C min 40 C max 51 C (827 samples)
+[benchmark] Throttle: SwPowerCap
+Average Runtime: 1748.57 us
+Average Throughput: 5030.44 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 3 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 26 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 221.18 W min 221.18 W max 221.18 W (1 samples)
+[warmup] Temp: avg 29 C min 29 C max 29 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 221.18 W min 221.18 W max 221.18 W (1 samples)
+[benchmark] Temp: avg 29 C min 29 C max 29 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.35392 us
+Average Throughput: 337.978 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 259.268 W min 259.268 W max 259.268 W (1 samples)
+[warmup] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 259.268 W min 259.268 W max 259.268 W (1 samples)
+[benchmark] Temp: avg 30 C min 30 C max 30 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.50976 us
+Average Throughput: 2018.84 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 286.734 W min 286.734 W max 286.734 W (1 samples)
+[warmup] Temp: avg 32 C min 32 C max 32 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
+[benchmark] Power: avg 286.734 W min 286.734 W max 286.734 W (3 samples)
+[benchmark] Temp: avg 32 C min 32 C max 32 C (3 samples)
+[benchmark] Throttle: none
+Average Runtime: 30.8659 us
+Average Throughput: 4452.77 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 49 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 432.555 W min 432.555 W max 432.555 W (1 samples)
+[warmup] Temp: avg 35 C min 35 C max 35 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (63 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (63 samples)
+[benchmark] Power: avg 463.658 W min 432.555 W max 469.526 W (63 samples)
+[benchmark] Temp: avg 37.4762 C min 35 C max 38 C (63 samples)
+[benchmark] Throttle: none
+Average Runtime: 201.546 us
+Average Throughput: 5455.39 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 41 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 443.332 W min 443.332 W max 443.332 W (1 samples)
+[warmup] Temp: avg 36 C min 36 C max 36 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 1025 J
+[benchmark] SM Clock: avg 1335.61 MHz min 1125 MHz max 1965 MHz (913 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (913 samples)
+[benchmark] Power: avg 728.848 W min 443.332 W max 996.867 W (913 samples)
+[benchmark] Temp: avg 43.8291 C min 34 C max 47 C (913 samples)
+[benchmark] Throttle: SwPowerCap
+Average Runtime: 1709.73 us
+Average Throughput: 5144.71 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 4 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 256.213 W min 256.213 W max 256.213 W (1 samples)
+[warmup] Temp: avg 42 C min 42 C max 42 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 256.213 W min 256.213 W max 256.213 W (1 samples)
+[benchmark] Temp: avg 42 C min 42 C max 42 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.41344 us
+Average Throughput: 334.841 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 260.258 W min 260.258 W max 260.258 W (1 samples)
+[warmup] Temp: avg 43 C min 43 C max 43 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 260.258 W min 260.258 W max 260.258 W (1 samples)
+[benchmark] Temp: avg 43 C min 43 C max 43 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.46016 us
+Average Throughput: 2030.68 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 280.061 W min 280.061 W max 280.061 W (1 samples)
+[warmup] Temp: avg 44 C min 44 C max 44 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
+[benchmark] Power: avg 280.061 W min 280.061 W max 280.061 W (3 samples)
+[benchmark] Temp: avg 44 C min 44 C max 44 C (3 samples)
+[benchmark] Throttle: none
+Average Runtime: 30.8253 us
+Average Throughput: 4458.64 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 36 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 428.53 W min 428.53 W max 428.53 W (1 samples)
+[warmup] Temp: avg 46 C min 46 C max 46 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 111 J
+[benchmark] SM Clock: avg 1844.56 MHz min 1417 MHz max 1965 MHz (91 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (91 samples)
+[benchmark] Power: avg 441.316 W min 428.53 W max 489.769 W (91 samples)
+[benchmark] Temp: avg 47.3846 C min 46 C max 53 C (91 samples)
+[benchmark] Throttle: SwPowerCap
+Average Runtime: 218.942 us
+Average Throughput: 5021.93 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 439.895 W min 439.895 W max 439.895 W (1 samples)
+[warmup] Temp: avg 49 C min 49 C max 49 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 1007 J
+[benchmark] SM Clock: avg 1359.71 MHz min 1230 MHz max 1965 MHz (893 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (893 samples)
+[benchmark] Power: avg 709.063 W min 439.895 W max 1010.12 W (893 samples)
+[benchmark] Temp: avg 56.9059 C min 49 C max 59 C (893 samples)
+[benchmark] Throttle: SwPowerCap
+Average Runtime: 1682.16 us
+Average Throughput: 5229.06 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
+### Run 5 — Sample Output
+```
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 230.192 W min 230.192 W max 230.192 W (1 samples)
+[warmup] Temp: avg 40 C min 40 C max 40 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 230.192 W min 230.192 W max 230.192 W (1 samples)
+[benchmark] Temp: avg 40 C min 40 C max 40 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 6.45216 us
+Average Throughput: 332.832 TFLOPs
+abs mean:      8.68347
+abs max:         53.75
+err mean:            0
+err max:             0
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 247.127 W min 247.127 W max 247.127 W (1 samples)
+[warmup] Temp: avg 40 C min 40 C max 40 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[benchmark] Power: avg 247.127 W min 247.127 W max 247.127 W (1 samples)
+[benchmark] Temp: avg 40 C min 40 C max 40 C (1 samples)
+[benchmark] Throttle: none
+Average Runtime: 8.3456 us
+Average Throughput: 2058.55 TFLOPs
+abs mean:      12.2792
+abs max:          81.5
+err mean:            0
+err max:             0
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 0 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 284.751 W min 284.751 W max 284.751 W (1 samples)
+[warmup] Temp: avg 43 C min 43 C max 43 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 0 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
+[benchmark] Power: avg 284.751 W min 284.751 W max 284.751 W (3 samples)
+[benchmark] Temp: avg 43 C min 43 C max 43 C (3 samples)
+[benchmark] Throttle: none
+Average Runtime: 29.7334 us
+Average Throughput: 4622.37 TFLOPs
+abs mean:      17.3713
+abs max:           127
+err mean:            0
+err max:             0
+
+Shape: 8192 * 8192 * 8192
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 24 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 405.639 W min 405.639 W max 405.639 W (1 samples)
+[warmup] Temp: avg 44 C min 44 C max 44 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 112 J
+[benchmark] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (87 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (87 samples)
+[benchmark] Power: avg 424.527 W min 405.639 W max 429.805 W (87 samples)
+[benchmark] Temp: avg 42.4598 C min 42 C max 44 C (87 samples)
+[benchmark] Throttle: none
+Average Runtime: 213.217 us
+Average Throughput: 5156.77 TFLOPs
+abs mean:       24.568
+abs max:           192
+err mean:            0
+err max:             0
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Quantized inputs
+Computed reference GEMM on device
+[warmup] Pstate: P0
+[warmup] Power Limit: 1000 W
+[warmup] Energy Draw: 35 J
+[warmup] SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+[warmup] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+[warmup] Power: avg 427.615 W min 427.615 W max 427.615 W (1 samples)
+[warmup] Temp: avg 45 C min 45 C max 45 C (1 samples)
+[warmup] Throttle: none
+[benchmark] Pstate: P0
+[benchmark] Power Limit: 1000 W
+[benchmark] Energy Draw: 925 J
+[benchmark] SM Clock: avg 1400.97 MHz min 1282 MHz max 1965 MHz (861 samples)
+[benchmark] Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (861 samples)
+[benchmark] Power: avg 701.483 W min 427.615 W max 981.366 W (861 samples)
+[benchmark] Temp: avg 54.5668 C min 45 C max 56 C (861 samples)
+[benchmark] Throttle: SwPowerCap
+Average Runtime: 1653.48 us
+Average Throughput: 5319.73 TFLOPs
+abs mean:      34.7452
+abs max:           251
+err mean:            0
+err max:             0
+```
+
 # evict_last + no final cluster barrier
 
 ## Overview

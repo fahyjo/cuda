@@ -22,7 +22,7 @@ static constexpr int CLUSTER_SIZE = 2;
 static constexpr int NUM_CLUSTERS = 74;
 
 
-template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _MMA_K, int _LOAD_PIPE_DEPTH, int _STORE_PIPE_DEPTH>
+template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _MMA_K, int _LOAD_PIPE_DEPTH, int _STORE_PIPE_DEPTH, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
   static constexpr uint32_t BM = _BM;
@@ -58,6 +58,10 @@ struct config {
 
   static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = _BM * _STORE_TMA_K * sizeof(__nv_bfloat16);
   static constexpr uint32_t STORE_PIPE_BUFFER_WIDTH = _STORE_TMA_K * sizeof(__nv_bfloat16);
+
+  // task id -> tile coordinate mapping
+  static constexpr uint32_t TASK_MODE = _TASK_MODE;
+  static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
 };
 
 struct globals {
@@ -107,7 +111,29 @@ void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
 }
 
 __device__ __forceinline__
-std::pair<uint32_t, uint32_t> compute_task_coords(uint32_t task_id) {
+std::pair<uint32_t, uint32_t> compute_task_coords_raster_order(uint32_t task_id, uint32_t grid_n) {
+  // grid_n must be a power of 2
+  const uint32_t shift  = __ffs(grid_n) - 1;
+  const uint32_t task_m = task_id >> shift;
+  const uint32_t task_n = task_id & (grid_n - 1);
+  return {task_m, task_n};
+}
+
+template<uint32_t GROUP_SIZE>
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords_cta_swizzle(uint32_t task_id, uint32_t grid_m) {
+  const uint32_t tasks_per_group = grid_m * GROUP_SIZE;
+  const uint32_t group_idx = task_id / tasks_per_group;
+  const uint32_t local_group_idx = task_id % tasks_per_group;
+  const uint32_t local_group_size = std::min(GROUP_SIZE, grid_m - (group_idx * GROUP_SIZE));
+  const uint32_t task_row = local_group_idx / local_group_size;
+  const uint32_t task_col = (group_idx * GROUP_SIZE) + (local_group_idx % local_group_size);
+  const uint32_t task_m = group_idx % 2 == 0 ? task_row : grid_m - 1 - task_row;
+  return {task_m, task_col};
+}
+
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords_z_order(uint32_t task_id) {
   uint32_t m = task_id;
   m &= 0x55555555;
   m = (m | (m >> 1)) & 0x33333333;
@@ -123,6 +149,18 @@ std::pair<uint32_t, uint32_t> compute_task_coords(uint32_t task_id) {
   n = (n | (n >> 8)) & 0x0000ffff;
 
   return {m, n};
+}
+
+template<typename CONFIG>
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords(uint32_t task_id, uint32_t grid_n) {
+  if constexpr (CONFIG::TASK_MODE == 0) {
+    return compute_task_coords_raster_order(task_id, grid_n);
+  } else if constexpr (CONFIG::TASK_MODE == 1) {
+    return compute_task_coords_cta_swizzle<CONFIG::GROUP_SIZE>(task_id, grid_n);
+  } else {
+    return compute_task_coords_z_order(task_id);
+  }
 }
 
 __device__ __forceinline__
@@ -244,7 +282,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-        const auto [task_m, task_n] = compute_task_coords(task_id);
+        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_k);
         const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
         const uint32_t offset_n = (task_n * CONFIG::BN) + (cta_rank * (CONFIG::BN / 2));
 
@@ -284,7 +322,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-        const auto [task_m, task_n] = compute_task_coords(task_id);
+        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_k);
 
         for (int iter_k = 0; iter_k < grid_k; iter_k++) {
           // wait on mma mbarrier
@@ -413,7 +451,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t bitfield = 0xFFFF0000;
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-      const auto [task_m, task_n] = compute_task_coords(task_id);
+      const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, g.K / 256);
       const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
       const uint32_t offset_n = task_n * CONFIG::BN;
 
@@ -892,10 +930,10 @@ __host__
 int main() {
   constexpr bool ncu = false;
 
-  // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH
-  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2>, ncu>(1024, 1024, 1024);
-  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2>, ncu>(2048, 2048, 2048);
-  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2>, ncu>(4096, 4096, 4096);
-  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2>, ncu>(8192, 8192, 8192);
-  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2>, ncu>(16384, 16384, 16384);
+  // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, 
+  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2, 0, 0>, ncu>(1024, 1024, 1024);
+  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2, 0, 0>, ncu>(2048, 2048, 2048);
+  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2, 1, 8>, ncu>(4096, 4096, 4096);
+  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2, 1, 16>, ncu>(8192, 8192, 8192);
+  benchmark<config<128, 256, 256, 256, 64, 64, 5, 2, 1, 16>, ncu>(16384, 16384, 16384);
 }
