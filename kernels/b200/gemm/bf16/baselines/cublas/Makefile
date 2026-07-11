@@ -1,14 +1,24 @@
-.PHONY: bench bin run
+.PHONY: bench bin run clean
+
+
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+    DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/code -w /code/kernels/b200/gemm/bf16/baselines/cublas $(DOCKER_IMAGE)
+    ROOT := /code
+else
+    CMD_PREFIX :=
+    ifdef MODAL_ENVIRONMENT
+        ROOT := /code
+    else
+        ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
+    endif
+endif
+
 
 SRC := kernel.cu
 OUT := out/out
 CMD := ./out/out
-
-ifdef MODAL_ENVIRONMENT
-    ROOT := /code
-else
-    ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
-endif
 
 NVCC := nvcc
 NVCCFLAGS += --std=c++20 -O3 --use_fast_math
@@ -24,7 +34,10 @@ bench:
 
 bin: $(SRC)
 	@mkdir -p $(dir $(OUT))
-	$(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
+	$(CMD_PREFIX) $(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
 
 run: bin
 	$(CMD)
+
+clean:
+	rm -rf out/
