@@ -11,13 +11,13 @@
 namespace linalg = bench::linalg;
 namespace util = bench::util;
 
-static constexpr int WARP_SIZE = 32;
-static constexpr int WARPGROUP_SIZE = WARP_SIZE * 4;
-static constexpr int CTA_SIZE = WARP_SIZE * 12;
-static constexpr int CLUSTER_SIZE = 2;
-static constexpr int NUM_CLUSTERS = 74;
+static constexpr uint32_t WARP_SIZE = 32;
+static constexpr uint32_t WARPGROUP_SIZE = WARP_SIZE * 4;
+static constexpr uint32_t CTA_SIZE = WARP_SIZE * 12;
+static constexpr uint32_t CLUSTER_SIZE = 2;
+static constexpr uint32_t NUM_CLUSTERS = 74;
 
-template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _TAIL_STORE_TMA_K, uint32_t _MMA_K, int _LOAD_PIPE_DEPTH, int _STORE_PIPE_DEPTH, int _TASK_MODE, int _GROUP_SIZE>
+template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _TAIL_STORE_TMA_K, uint32_t _MMA_K, uint32_t _LOAD_PIPE_DEPTH, uint32_t _STORE_PIPE_DEPTH, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   static_assert(_BM == 128);
   static_assert(_BN % 128 == 0);
@@ -34,12 +34,12 @@ struct config {
   static constexpr uint32_t STORE_TMA_K = _STORE_TMA_K;
   static constexpr uint32_t TAIL_STORE_TMA_K = _TAIL_STORE_TMA_K;
 
-  // mma shared dim
+  // mma contraction dim
   static constexpr uint32_t MMA_K = _MMA_K;
 
   // load pipe
-  static constexpr int LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
-  static constexpr int LOAD_PIPE_MBARRIERS = _LOAD_PIPE_DEPTH * 2;
+  static constexpr uint32_t LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
+  static constexpr uint32_t LOAD_PIPE_MBARRIERS = _LOAD_PIPE_DEPTH * 2;
 
   static constexpr uint32_t A_PARTITION_SIZE = _BM * _LOAD_TMA_K * sizeof(__nv_bfloat16);
   static constexpr uint32_t B_PARTITION_SIZE = (_BN >> 1) * _LOAD_TMA_K * sizeof(__nv_bfloat16);
@@ -47,11 +47,12 @@ struct config {
   static constexpr uint32_t LOAD_PIPE_BUFFER_SIZE = A_PARTITION_SIZE + 2 * B_PARTITION_SIZE;
 
   // compute pipe
-  static constexpr int COMPUTE_PIPE_DEPTH = 2;
-  static constexpr int COMPUTE_PIPE_MBARRIERS = COMPUTE_PIPE_DEPTH * 2;
+  static constexpr uint32_t COMPUTE_PIPE_DEPTH = 2;
+  static constexpr uint32_t COMPUTE_PIPE_MBARRIERS = COMPUTE_PIPE_DEPTH * 2;
 
   // store pipe
-  static constexpr int STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
+  static constexpr uint32_t STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
+  static constexpr uint32_t TAIL_STORE_PIPE_DEPTH = _BN / _TAIL_STORE_TMA_K;
 
   static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = _BM * _STORE_TMA_K * sizeof(__nv_bfloat16);
   static constexpr uint32_t STORE_PIPE_BUFFER_WIDTH = _STORE_TMA_K * sizeof(__nv_bfloat16);
@@ -59,19 +60,20 @@ struct config {
   static constexpr uint32_t TAIL_STORE_PIPE_BUFFER_WIDTH = _TAIL_STORE_TMA_K * sizeof(__nv_bfloat16);
 
   // task id -> tile coordinate mapping
-  static constexpr int TASK_MODE = _TASK_MODE;
-  static constexpr int GROUP_SIZE = _GROUP_SIZE;
+  static constexpr uint32_t TASK_MODE = _TASK_MODE;
+  static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
+  static constexpr uint32_t TASK_SIZE = 2 * _BM * 2 * _BN;
 };
 
 struct globals {
-  CUtensorMap a_tmap;
-  CUtensorMap b_tmap;
-  CUtensorMap d_tmap;
-  CUtensorMap d_tail_tmap;
+  const CUtensorMap a_tmap;
+  const CUtensorMap b_tmap;
+  const CUtensorMap d_tmap;
+  const CUtensorMap d_tail_tmap;
 
-  int M;
-  int N;
-  int K;
+  const uint32_t M;
+  const uint32_t N;
+  const uint32_t K;
 };
 
 __device__ __forceinline__
@@ -107,20 +109,19 @@ void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
 
 __device__ __forceinline__
 std::pair<uint32_t, uint32_t> compute_task_coords_raster_order(uint32_t task_id, uint32_t task_grid_n) {
-  // task_grid_n must be a power of 2
   const uint32_t shift  = __ffs(task_grid_n) - 1;
   const uint32_t task_m = task_id >> shift;
   const uint32_t task_n = task_id & (task_grid_n - 1);
   return {task_m, task_n};
 }
 
-template<int GROUP_SIZE>
+template<uint32_t GROUP_SIZE>
 __device__ __forceinline__
 std::pair<uint32_t, uint32_t> compute_task_coords_cta_swizzle(uint32_t task_id, uint32_t task_grid_m, uint32_t task_grid_n) {
   const uint32_t tasks_per_group = task_grid_m * GROUP_SIZE;
   const uint32_t group_idx = task_id / tasks_per_group;
   const uint32_t local_group_idx = task_id % tasks_per_group;
-  const uint32_t local_group_size = std::min(uint32_t(GROUP_SIZE), task_grid_n - (group_idx * GROUP_SIZE));
+  const uint32_t local_group_size = std::min(GROUP_SIZE, task_grid_n - (group_idx * GROUP_SIZE));
   const uint32_t task_row = local_group_idx / local_group_size;
   const uint32_t task_col = (group_idx * GROUP_SIZE) + (local_group_idx % local_group_size);
   const uint32_t task_m = group_idx % 2 == 0 ? task_row : task_grid_m - 1 - task_row;
@@ -167,7 +168,7 @@ template<uint32_t TMA_K>
 __device__ __forceinline__
 uint64_t make_tile_desc(uint32_t addr) {
   constexpr uint64_t SBO = 8 * TMA_K * sizeof(__nv_bfloat16);
-  return encode_desc((uint64_t) addr)
+  return encode_desc(uint64_t(addr))
         | (encode_desc(SBO) << 32ULL) 
         | (1ULL << 46ULL)              // fixed constant
         | (2ULL << 61ULL);             // 128B swizzling
@@ -176,15 +177,8 @@ uint64_t make_tile_desc(uint32_t addr) {
 template<typename CONFIG>
 __launch_bounds__(CTA_SIZE, 1)
 __global__ void kernel(const __grid_constant__ globals g) {
-  const int warpgroup_id = threadIdx.x / WARPGROUP_SIZE;
-  const int warp_id = threadIdx.x / WARP_SIZE;
-  const int lane_id = threadIdx.x % WARP_SIZE;
-
-  uint32_t cluster_id;
-  asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
-
-  uint32_t cta_rank;
-  asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
+  const uint32_t warpgroup_id = threadIdx.x / WARPGROUP_SIZE;
+  const uint32_t warp_id = threadIdx.x / WARP_SIZE;
 
   // set up smem
   extern __shared__ __align__(1024) char __smem[];
@@ -244,18 +238,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(56));
 
-    const int grid_m = g.M / CONFIG::BM;
-    const int grid_n = g.N / CONFIG::BN;
-    const int grid_k = g.K / CONFIG::BK;
+    uint32_t cluster_id;
+    asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
+    
+    uint32_t cta_rank;
+    asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
-    const size_t problem_size = size_t(g.M) * g.N;
-    constexpr size_t task_size = size_t(2) * CONFIG::BM * 2 * CONFIG::BN;
-    const int num_tasks = int(problem_size / task_size);
+    const uint32_t grid_m = g.M / CONFIG::BM;
+    const uint32_t grid_n = g.N / CONFIG::BN;
+    const uint32_t grid_k = g.K / CONFIG::BK;
+
+    const uint32_t problem_size = g.M * g.N;
+    const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
+
+    uint32_t bitfield = 0xFFFF0000;
+    uint32_t buf_idx = 0;
 
     if (warp_id == 0 && elect_thread()) {
-      uint32_t bitfield = 0xFFFF0000;
-      uint32_t buf_idx = 0;
-
       // create cache policy
       uint64_t cache_policy;
       constexpr float fraction = 1.0f;
@@ -297,9 +296,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
       }
     } else if (cta_rank == 0 && (warp_id == 1 || warp_id == 2) && elect_thread()) {
-      uint32_t bitfield = 0xFFFF0000;
-      uint32_t buf_idx = 0;
-
       // instruction descriptor for .kind::f16
       const uint32_t i_desc = (1U << 4U)                       // D = f32
                             | (1U << 7U)                       // A = bf16
@@ -307,7 +303,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
                             | (CONFIG::BN >> 3U << 17U)        // N dim
                             | ((CONFIG::BM * 2) >> 4U << 24U); // M dim
 
-      const int compute_warp_id = warp_id - 1;
+      const uint32_t compute_warp_id = warp_id - 1;
       const uint32_t tmem_addr = tmem_base_addr + (compute_warp_id * CONFIG::BN);
 
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
@@ -364,13 +360,20 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
 
-    const size_t problem_size = size_t(g.M) * g.N;
-    constexpr size_t task_size = size_t(2) * CONFIG::BM * 2 * CONFIG::BN;
-    const int num_tasks = int(problem_size / task_size);
+    uint32_t cluster_id;
+    asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
 
-    const int grid_m = g.M / CONFIG::BM;
-    const int grid_n = g.N / CONFIG::BN;
-    const int grid_k = g.K / CONFIG::BK;
+    uint32_t cta_rank;
+    asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
+
+    const uint32_t lane_id = threadIdx.x % WARP_SIZE;
+
+    const uint32_t grid_m = g.M / CONFIG::BM;
+    const uint32_t grid_n = g.N / CONFIG::BN;
+    const uint32_t grid_k = g.K / CONFIG::BK;
+
+    const uint32_t problem_size = g.M * g.N;
+    const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
     uint32_t bitfield = 0xFFFF0000;
 
@@ -379,8 +382,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
     constexpr float fraction = 1.0f;
     asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
-    const int store_warpgroup_id = warpgroup_id - 1;
-    const int store_warp_id = warp_id % 4;
+    const uint32_t store_warpgroup_id = warpgroup_id - 1;
+    const uint32_t store_warp_id = warp_id % 4;
     const uint32_t tmem_addr = tmem_base_addr + (store_warpgroup_id * CONFIG::BN);
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
@@ -495,10 +498,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           buf_idx = (buf_idx + 1) % CONFIG::STORE_PIPE_DEPTH;
         }
       } else {
-        uint32_t buf_idx = 0;
-
-        constexpr uint32_t num_stages = CONFIG::BN / CONFIG::TAIL_STORE_TMA_K;
-        for (int iter_stage = 0; iter_stage < num_stages; iter_stage++) {
+        for (int buf_idx = 0; buf_idx < CONFIG::TAIL_STORE_PIPE_DEPTH; buf_idx++) {
           uint32_t reg[CONFIG::TAIL_STORE_TMA_K >> 1];
           float tmp[CONFIG::TAIL_STORE_TMA_K];
 
@@ -509,7 +509,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             #pragma unroll
             for (int n = 0; n < CONFIG::TAIL_STORE_TMA_K >> 6; n++) {
-              const uint32_t col = iter_stage * CONFIG::TAIL_STORE_TMA_K + n * 64;
+              const uint32_t col = (buf_idx * CONFIG::TAIL_STORE_TMA_K) + (n * 64);
               const uint32_t addr = tmem_addr + (row << 16) + col;
 
               const uint32_t offset = m * (CONFIG::TAIL_STORE_TMA_K >> 1) + n * 32;
@@ -534,7 +534,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
             reg[iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
           }
 
-          const uint32_t store_buf_base_addr = store_pipe_addr + (store_warpgroup_id * num_stages * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE) + (buf_idx * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
+          const uint32_t store_buf_base_addr = store_pipe_addr + (store_warpgroup_id * CONFIG::TAIL_STORE_PIPE_DEPTH * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE) + (buf_idx * CONFIG::TAIL_STORE_PIPE_BUFFER_SIZE);
           const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * CONFIG::TAIL_STORE_PIPE_BUFFER_WIDTH);
 
           // rmem -> smem
@@ -564,16 +564,13 @@ __global__ void kernel(const __grid_constant__ globals g) {
             asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
 
             // issue tma
-            const uint32_t tile_col = (task_n * 2 + store_warpgroup_id) * num_stages + iter_stage;
+            const uint32_t tile_col = (task_n * 2 + store_warpgroup_id) * CONFIG::TAIL_STORE_PIPE_DEPTH + buf_idx;
             asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2, %3}], [%4], %5;\n"
                         :: "l"((const void*)&g.d_tail_tmap), "r"(0), "r"(offset_m), "r"(tile_col), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
 
             // commit tma
             asm volatile("cp.async.bulk.commit_group;\n");
           }
-
-          // move to next store pipe buffer
-          buf_idx += 1;
         }
 
         // guarantee both store warpgroups have completely drained tmem
@@ -621,7 +618,7 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 }
 
 template<typename CONFIG>
-__host__ void benchmark(int M, int N, int K) {
+__host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
 
   // cooldown between benchmarks
@@ -630,9 +627,9 @@ __host__ void benchmark(int M, int N, int K) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = ((size_t(M) + N) * K * sizeof(__nv_bfloat16)) + (size_t(M) * N * sizeof(__nv_bfloat16));
-  const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
-  const int buf_count = (cache_footprint > min_cache_footprint) ? 1 : int(min_cache_footprint / cache_footprint) + 1;
+  const uint32_t cache_footprint = ((M + N) * K * sizeof(__nv_bfloat16)) + (M * N * sizeof(__nv_bfloat16));
+  const uint32_t min_cache_footprint = uint32_t(l2_cache_size) * 3;
+  const uint32_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
   std::vector<__nv_bfloat16*> a_ptrs(buf_count);
@@ -696,7 +693,7 @@ __host__ void benchmark(int M, int N, int K) {
   }
 
   // set kernel attributes
-  constexpr size_t smem_size = CONFIG::LOAD_PIPE_DEPTH * CONFIG::LOAD_PIPE_BUFFER_SIZE + 2 * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE;
+  constexpr int smem_size = CONFIG::LOAD_PIPE_DEPTH * CONFIG::LOAD_PIPE_BUFFER_SIZE + 2 * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE;
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
   // create cuda stream
@@ -715,16 +712,15 @@ __host__ void benchmark(int M, int N, int K) {
   CHECK_CUDA(cudaEventCreate(&stop));
 
   // prepare kernel launch config
-  constexpr size_t task_size = size_t(2) * CONFIG::BM * 2 * CONFIG::BN;
-  const int num_tasks = int(size_d / task_size);
-  const int num_clusters = std::min(num_tasks, NUM_CLUSTERS);
+  const uint32_t num_tasks = uint32_t(size_d) / CONFIG::TASK_SIZE;
+  const uint32_t num_clusters = std::min(num_tasks, NUM_CLUSTERS);
   dim3 grid(num_clusters * CLUSTER_SIZE);
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
   // iters
-  constexpr int warmup_iters = 10;
-  constexpr int benchmark_iters = 100;
+  constexpr uint32_t warmup_iters = 10;
+  constexpr uint32_t benchmark_iters = 100;
 
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
@@ -768,10 +764,10 @@ __host__ void benchmark(int M, int N, int K) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  const double runtime_ms = static_cast<double>(ms) / benchmark_iters;
+  const double runtime_ms = double(ms) / benchmark_iters;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const int64_t flops = int64_t(2) * M * N * K;
+  const uint64_t flops = uint64_t(2) * M * N * K;
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
