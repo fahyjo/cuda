@@ -370,7 +370,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     const uint32_t grid_m = g.M / CONFIG::BM;
     const uint32_t grid_n = g.N / CONFIG::BN;
-    const uint32_t grid_k = g.K / CONFIG::BK;
 
     const uint32_t problem_size = g.M * g.N;
     const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
