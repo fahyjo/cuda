@@ -1,12 +1,6 @@
-# BF16 Kernel 2-1
-
-config<128, 256, 64, 64, 32, 64, 16, 4, 2, TASK_MODE, GROUP_SIZE>
-
-1024/2048/4096 use raster order (TASK_MODE=0); 8192 uses CTA swizzle (TASK_MODE=1, GROUP_SIZE=4); 16384 uses CTA swizzle (TASK_MODE=1, GROUP_SIZE=8).
+# BF16 Double Accumulate Kernel
 
 ## Overview
-
-Per-run throughput (TFLOPS), all `make bench` invocations.
 
 `% cuBLAS` and `% cuBLASLt` are the 5-run average throughput as a percentage of the respective bf16 baseline (`baselines/cublas`, `baselines/cublaslt`) for the matching warmup config.
 
