@@ -1,9 +1,5 @@
 .PHONY: bench bin run clean
 
-SRC := kernel.cu
-OUT ?= out/out
-CMD ?= ./out/out
-
 
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
@@ -18,6 +14,11 @@ else
         ROOT := $(shell git -C $(PWD) rev-parse --show-toplevel)
     endif
 endif
+
+
+SRC := kernel.cu
+OUT := out/out
+CMD := ./out/out
 
 NVCC := nvcc
 NVCCFLAGS += --std=c++20 -O3 --use_fast_math

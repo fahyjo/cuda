@@ -5,14 +5,13 @@
 #include <cuda_fp4.h>
 #include "linalg.cuh"
 #include "macros.cuh"
+#include "quantize.cuh"
 #include "sampler.cuh"
 #include "util.cuh"
-
 
 namespace linalg = bench::linalg;
 namespace quantize = bench::quantize;
 namespace util = bench::util;
-
 
 struct CublasLtGemm {
   cublasLtHandle_t handle;
@@ -24,7 +23,7 @@ struct CublasLtGemm {
   size_t workspaceSize;
 
   __host__
-  void init(int M, int N, int K) {
+  void init(uint32_t M, uint32_t N, uint32_t K) {
     // create cublas handle
     CHECK_CUBLAS(cublasLtCreate(&handle));
 
@@ -74,7 +73,7 @@ struct CublasLtGemm {
            __nv_fp8_e4m3 const* SFA, __nv_fp8_e4m3 const* SFB,
            __nv_bfloat16* D,
            float alpha, cudaStream_t stream) {
-    float beta = 0.0f;
+    const float beta = 0.0f;
 
     // set scale pointers
     CHECK_CUBLAS(cublasLtMatmulDescSetAttribute(desc, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER, &SFB, sizeof(SFB)));
@@ -105,7 +104,7 @@ struct CublasLtGemm {
 };
 
 __host__
-void benchmark(int M, int N, int K) {
+void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
 
   // cooldown between benchmarks
@@ -114,11 +113,11 @@ void benchmark(int M, int N, int K) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = (((size_t(M) + size_t(N)) * K) >> 1)
-                               + ((size_t(M) + size_t(N)) * (K / quantize::nvfp4::BLOCK) * sizeof(__nv_fp8_e4m3))
-                               + (size_t(M) * N * sizeof(__nv_bfloat16));
-  const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
-  const int buf_count = (cache_footprint > min_cache_footprint) ? 1 : int(min_cache_footprint / cache_footprint) + 1;
+  const uint32_t cache_footprint = (((M + N) * K) >> 1)
+                                 + ((M + N) * (K / quantize::nvfp4::BLOCK) * sizeof(__nv_fp8_e4m3))
+                                 + (M * N * sizeof(__nv_bfloat16));
+  const uint32_t min_cache_footprint = uint32_t(l2_cache_size) * 3;
+  const uint32_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
   std::vector<float*> a_f32_ptrs(buf_count);
@@ -130,11 +129,11 @@ void benchmark(int M, int N, int K) {
   std::vector<__nv_bfloat16*> d_ptrs(buf_count);
   __nv_bfloat16* ref_ptr;
 
-  size_t size_a = size_t(M) * K;
-  size_t size_b = size_t(N) * K;
-  size_t size_d = size_t(M) * N;
-  size_t size_sfa = size_t(M) * (K / quantize::nvfp4::BLOCK);
-  size_t size_sfb = size_t(N) * (K / quantize::nvfp4::BLOCK);
+  const size_t size_a = size_t(M) * K;
+  const size_t size_b = size_t(N) * K;
+  const size_t size_d = size_t(M) * N;
+  const size_t size_sfa = size_t(M) * (K / quantize::nvfp4::BLOCK);
+  const size_t size_sfb = size_t(N) * (K / quantize::nvfp4::BLOCK);
   for (int i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&a_f32_ptrs[i], size_a * sizeof(float)));
     CHECK_CUDA(cudaMalloc(&b_f32_ptrs[i], size_b * sizeof(float)));
@@ -148,7 +147,7 @@ void benchmark(int M, int N, int K) {
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
-  uint64_t seed = 2024;
+  constexpr uint64_t seed = 2024;
   for (int i = 0; i < buf_count; i++) {
     util::fill<float, util::FillMode::UNIFORM>(a_f32_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
     util::fill<float, util::FillMode::UNIFORM>(b_f32_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
@@ -179,7 +178,7 @@ void benchmark(int M, int N, int K) {
   }
 
   // compute reference GEMM on device
-  linalg::nvfp4::reference_gemm(a_nvfp4_ptrs[0], b_nvfp4_ptrs[0], sfa_ptrs[0], sfb_ptrs[0], ref_ptr, M, N, K, gs_a[0], gs_b[0]);
+  linalg::nvfp4::gemm(a_nvfp4_ptrs[0], b_nvfp4_ptrs[0], sfa_ptrs[0], sfb_ptrs[0], ref_ptr, M, N, K, gs_a[0], gs_b[0]);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Computed reference GEMM on device" << std::endl;
 
@@ -187,54 +186,75 @@ void benchmark(int M, int N, int K) {
   cudaStream_t stream;
   CHECK_CUDA(cudaStreamCreate(&stream));
 
+  // create cuda graphs
+  cudaGraph_t warmup_graph;
+  cudaGraph_t benchmark_graph;
+  cudaGraphExec_t warmup_exec;
+  cudaGraphExec_t benchmark_exec;
+
+  // create cuda events
+  cudaEvent_t start, stop;
+  CHECK_CUDA(cudaEventCreate(&start));
+  CHECK_CUDA(cudaEventCreate(&stop));
+
   // init gemm
   CublasLtGemm gemm;
   gemm.init(M, N, K);
 
   // iters
-  constexpr int warmup_iters = 500;
-  constexpr int benchmark_iters = 100;
+  constexpr uint32_t warmup_iters = 10;
+  constexpr uint32_t benchmark_iters = 100;
 
-  // sample warmup and benchmark windows
-  Sampler sampler(0, std::chrono::microseconds(500));
-
-  // warmup
-  sampler.start();
+  // capture warmup graph
+  CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (int i = 0; i < warmup_iters; i++) {
     int idx = i % buf_count;
     gemm.run(a_nvfp4_ptrs[idx], b_nvfp4_ptrs[idx], sfa_ptrs[idx], sfb_ptrs[idx], d_ptrs[idx], alphas[idx], stream);
   }
-  sampler.stop();
-  sampler.report("[warmup]");
+  CHECK_CUDA(cudaStreamEndCapture(stream, &warmup_graph));
+  CHECK_CUDA(cudaGraphInstantiate(&warmup_exec, warmup_graph, 0));
 
-  // benchmark
-  cudaEvent_t start, stop;
-  CHECK_CUDA(cudaEventCreate(&start));
-  CHECK_CUDA(cudaEventCreate(&stop));
-
-  sampler.start();
-  CHECK_CUDA(cudaEventRecord(start, stream));
+  // capture benchmark graph
+  CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (int i = 0; i < benchmark_iters; i++) {
     int idx = i % buf_count;
     gemm.run(a_nvfp4_ptrs[idx], b_nvfp4_ptrs[idx], sfa_ptrs[idx], sfb_ptrs[idx], d_ptrs[idx], alphas[idx], stream);
   }
+  CHECK_CUDA(cudaStreamEndCapture(stream, &benchmark_graph));
+  CHECK_CUDA(cudaGraphInstantiate(&benchmark_exec, benchmark_graph, 0));
+
+  // upload graphs
+  CHECK_CUDA(cudaGraphUpload(warmup_exec, stream));
+  CHECK_CUDA(cudaGraphUpload(benchmark_exec, stream));
+
+  // sample warmup and benchmark windows
+  Sampler sampler(0, std::chrono::microseconds(500));
+  sampler.start();
+
+  // warmup
+  CHECK_CUDA(cudaGraphLaunch(warmup_exec, stream));
+
+  // benchmark
+  CHECK_CUDA(cudaEventRecord(start, stream));
+  CHECK_CUDA(cudaGraphLaunch(benchmark_exec, stream));
   CHECK_CUDA(cudaEventRecord(stop, stream));
   CHECK_CUDA(cudaStreamSynchronize(stream));
+
   sampler.stop();
-  sampler.report("[benchmark]");
+  sampler.report();
 
   // calculate runtime and throughput
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  double runtime_ms = static_cast<double>(ms) / benchmark_iters;
-  double runtime_us = runtime_ms * 1000.0;
-  double runtime_s = runtime_ms / 1000.0;
-  int64_t flops = int64_t(2) * M * N * K;
-  double tflops = (double(flops) / 1e12) / runtime_s;
+  const double runtime_ms = double(ms) / benchmark_iters;
+  const double runtime_us = runtime_ms * 1000.0;
+  const double runtime_s = runtime_ms / 1000.0;
+  const uint64_t flops = uint64_t(2) * M * N * K;
+  const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
-  std::cout << "Average Throughput: " << tflops << " TFLOPs" << std::endl;
+  std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl;
 
   // verify results
   util::check_correctness(d_ptrs[0], ref_ptr, size_d);
@@ -242,6 +262,10 @@ void benchmark(int M, int N, int K) {
   // clean up
   CHECK_CUDA(cudaEventDestroy(start));
   CHECK_CUDA(cudaEventDestroy(stop));
+  CHECK_CUDA(cudaGraphExecDestroy(warmup_exec));
+  CHECK_CUDA(cudaGraphExecDestroy(benchmark_exec));
+  CHECK_CUDA(cudaGraphDestroy(warmup_graph));
+  CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
   CHECK_CUDA(cudaFree(ref_ptr));
   for (int i = 0; i < buf_count; i++) {
