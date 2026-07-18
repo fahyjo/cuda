@@ -105,9 +105,9 @@ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::vector<__nv_bfloat16*> d_ptrs(buf_count);
   __nv_bfloat16* ref_ptr;
 
-  size_t size_a = size_t(M) * K;
-  size_t size_b = size_t(N) * K;
-  size_t size_d = size_t(M) * N;
+  const size_t size_a = size_t(M) * K;
+  const size_t size_b = size_t(N) * K;
+  const size_t size_d = size_t(M) * N;
   for (int i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&a_ptrs[i], size_a * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&b_ptrs[i], size_b * sizeof(__nv_bfloat16)));
