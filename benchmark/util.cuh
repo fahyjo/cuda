@@ -13,6 +13,23 @@
 #include "macros.cuh"
 
 namespace bench::util {
+  // float -> T conversion
+  template <typename T>
+  __host__ __device__ __forceinline__ T from_float(float v) { return static_cast<T>(v); }
+  template <>
+  __host__ __device__ __forceinline__ float from_float<float>(float v) { return v; }
+  template <>
+  __host__ __device__ __forceinline__ __nv_bfloat16 from_float<__nv_bfloat16>(float v) { return __float2bfloat16_rn(v); }
+  template <>
+  __host__ __device__ __forceinline__ __nv_fp4x2_e2m1 from_float<__nv_fp4x2_e2m1>(float v) { return __nv_fp4x2_e2m1(make_float2(v, v)); }
+
+  // T -> float conversion
+  template <typename T>
+  __host__ __device__ __forceinline__ float to_float(T v) { return static_cast<float>(v); }
+  template <>
+  __host__ __device__ __forceinline__ float to_float<float>(float v) { return v; }
+  template <>
+  __host__ __device__ __forceinline__ float to_float<__nv_bfloat16>(__nv_bfloat16 v) { return __bfloat162float(v); }
   
   enum class FillMode { CONSTANT, UNIFORM, NORMAL };
 
@@ -39,73 +56,64 @@ namespace bench::util {
     }
   };
 
-  // float -> T conversion
-  template <typename T>
-  __device__ __forceinline__ T from_float(float v) { return static_cast<T>(v); }
-  template <>
-  __device__ __forceinline__ __nv_bfloat16 from_float<__nv_bfloat16>(float v) { return __float2bfloat16_rn(v); }
-  template <>
-  __device__ __forceinline__ __nv_fp4x2_e2m1 from_float<__nv_fp4x2_e2m1>(float v) { return __nv_fp4x2_e2m1(make_float2(v, v)); }
-
-  template <typename T, FillMode mode>
+  template <typename T, FillMode MODE>
   __global__ void fill_kernel(T* data, size_t count, uint64_t seed, float a, float b) {
-      size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
-      if (idx >= count) return;
+    size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= count) return;
 
-      float val;
-      if constexpr (mode == FillMode::CONSTANT) {
-          // CONSTANT: a = val
-          val = a;
+    float val;
+    if constexpr (MODE == FillMode::CONSTANT) {
+      // CONSTANT: a = val
+      val = a;
+    } else {
+      SplitMix64 rng(seed + idx * 0x9E3779B97F4A7C15ULL);
+      if constexpr (MODE == FillMode::UNIFORM) {
+        // UNIFORM: a = min, b = max
+        val = rng.uniform01() * (b - a) + a;
       } else {
-          SplitMix64 rng(seed + idx * 0x9E3779B97F4A7C15ULL);
-          if constexpr (mode == FillMode::UNIFORM) {
-              // UNIFORM: a = min, b = max
-              val = rng.uniform01() * (b - a) + a;
-          } else {
-              // NORMAL: a = mean, b = stddev
-              float u1 = fmaxf(rng.uniform01(), 1.0e-7f);
-              float u2 = rng.uniform01();
-              float z0 = sqrtf(-2.0f * logf(u1)) * cospif(2.0f * u2);
-              val = a + b * z0;
-          }
+        // NORMAL: a = mean, b = stddev
+        float u1 = fmaxf(rng.uniform01(), 1.0e-7f);
+        float u2 = rng.uniform01();
+        float z0 = sqrtf(-2.0f * logf(u1)) * cospif(2.0f * u2);
+        val = a + b * z0;
       }
-      data[idx] = from_float<T>(val);
+    }
+    data[idx] = from_float<T>(val);
   }
 
-  template <typename T, FillMode mode>
+  template <typename T, FillMode MODE>
   __host__ void fill(T* data, size_t count, float value) {
-      static_assert(mode == FillMode::CONSTANT, "fill(data, count, value) requires FillMode::CONSTANT");
-      dim3 block(256);
-      dim3 grid((count + block.x - 1) / block.x);
-      fill_kernel<T, mode><<<grid, block>>>(data, count, 0, value, 0.0f);
-      CHECK_CUDA(cudaGetLastError());
+    static_assert(MODE == FillMode::CONSTANT, "fill(data, count, value) requires FillMode::CONSTANT");
+    dim3 block(256);
+    dim3 grid((count + block.x - 1) / block.x);
+    fill_kernel<T, MODE><<<grid, block>>>(data, count, 0, value, 0.0f);
+    CHECK_CUDA(cudaGetLastError());
   }
 
-  template <typename T, FillMode mode>
+  template <typename T, FillMode MODE>
   __host__ void fill(T* data, size_t count, uint64_t seed, float a, float b) {
-      static_assert(mode == FillMode::UNIFORM || mode == FillMode::NORMAL,
-                  "fill(data, count, seed, a, b) requires FillMode::UNIFORM or FillMode::NORMAL");
-      dim3 block(256);
-      dim3 grid((count + block.x - 1) / block.x);
-      fill_kernel<T, mode><<<grid, block>>>(data, count, seed, a, b);
-      CHECK_CUDA(cudaGetLastError());
+    static_assert(MODE == FillMode::UNIFORM || MODE == FillMode::NORMAL,
+                "fill(data, count, seed, a, b) requires FillMode::UNIFORM or FillMode::NORMAL");
+    dim3 block(256);
+    dim3 grid((count + block.x - 1) / block.x);
+    fill_kernel<T, MODE><<<grid, block>>>(data, count, seed, a, b);
+    CHECK_CUDA(cudaGetLastError());
   }
 
+  template<typename T>
+  __host__ void check_correctness(T const* d, T const* d_ref, size_t count) {
+    std::vector<T> h(count);
+    std::vector<T> h_ref(count);
 
-  __host__ inline
-  void check_correctness(__nv_bfloat16 const* d, __nv_bfloat16 const* d_ref, size_t count) {
-    std::vector<__nv_bfloat16> h(count);
-    std::vector<__nv_bfloat16> h_ref(count);
-
-    CHECK_CUDA(cudaMemcpy(h.data(), d, count * sizeof(__nv_bfloat16), cudaMemcpyDeviceToHost));
-    CHECK_CUDA(cudaMemcpy(h_ref.data(), d_ref, count * sizeof(__nv_bfloat16), cudaMemcpyDeviceToHost));
+    CHECK_CUDA(cudaMemcpy(h.data(), d, count * sizeof(T), cudaMemcpyDeviceToHost));
+    CHECK_CUDA(cudaMemcpy(h_ref.data(), d_ref, count * sizeof(T), cudaMemcpyDeviceToHost));
 
     double abs_sum = 0.0, abs_max = 0.0;
     double err_sum = 0.0, err_max = 0.0;
 
     for (size_t i = 0; i < count; i++) {
-      float val = __bfloat162float(h[i]);
-      float ref = __bfloat162float(h_ref[i]);
+      float val = to_float<T>(h[i]);
+      float ref = to_float<T>(h_ref[i]);
       float err = std::abs(val - ref);
 
       abs_sum += std::abs(val);
@@ -113,7 +121,7 @@ namespace bench::util {
       err_sum += err;
       err_max = std::max(err_max, (double)err);
     }
-
+    
     double abs_mean = abs_sum / count;
     double err_mean = err_sum / count;
 

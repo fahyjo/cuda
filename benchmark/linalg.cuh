@@ -6,8 +6,120 @@
 #include <cuda_fp4.h>
 #include "macros.cuh"
 #include "quantize.cuh"
+#include "util.cuh"
 
 namespace bench::linalg {
+  using bench::util::from_float;
+  using bench::util::to_float;
+
+  template<typename T_in, typename T_out>
+  __global__ void matmul_kernel(T_in const* A, T_in const* B, T_out* D, uint32_t M, uint32_t N, uint32_t K) {
+    const uint32_t row = blockIdx.y * blockDim.y + threadIdx.y;
+    const uint32_t col = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (row < M && col < N) {
+      float acc = 0.0f;
+      for (int iter_k = 0; iter_k < K; iter_k++) {
+        const float a = to_float<T_in>(A[row * K + iter_k]);
+        const float b = to_float<T_in>(B[col * K + iter_k]);
+        acc += a * b;
+      }
+      D[row * N + col] = from_float<T_out>(acc);
+    }
+  }
+
+  template<typename T_in, typename T_out>
+  __host__ void matmul(T_in const* A, T_in const* B, T_out* D, uint32_t M, uint32_t N, uint32_t K) {
+    static_assert(std::is_same_v<T_in, __nv_bfloat16> || std::is_same_v<T_in, float>);
+    static_assert(std::is_same_v<T_out, __nv_bfloat16> || std::is_same_v<T_out, float>);
+
+    dim3 block(16, 16);
+    dim3 grid((N + block.x - 1) / block.x, (M + block.y - 1) / block.y);
+    matmul_kernel<T_in, T_out><<<grid, block>>>(A, B, D, M, N, K);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
+  template<typename T_a, typename T_b, typename T_out>
+  __global__ void ewise_add_kernel(T_a const* A, T_b const* B, T_out* D, uint32_t M, uint32_t N) {
+    const uint32_t row = blockIdx.y * blockDim.y + threadIdx.y;
+    const uint32_t col = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (row < M && col < N) {
+      const float a = to_float<T_a>(A[row * N + col]);
+      const float b = to_float<T_b>(B[row * N + col]);
+      D[row * N + col] = from_float<T_out>(a + b);
+    }
+  }
+
+  template<typename T_a, typename T_b, typename T_out>
+  __host__ void ewise_add(T_a const* A, T_b const* B, T_out* D, uint32_t M, uint32_t N) {
+    static_assert(std::is_same_v<T_a, __nv_bfloat16> || std::is_same_v<T_a, float>);
+    static_assert(std::is_same_v<T_b, __nv_bfloat16> || std::is_same_v<T_b, float>);
+    static_assert(std::is_same_v<T_out, __nv_bfloat16> || std::is_same_v<T_out, float>);
+
+    dim3 block(16, 16);
+    dim3 grid((N + block.x - 1) / block.x, (M + block.y - 1) / block.y);
+    ewise_add_kernel<T_a, T_b, T_out><<<grid, block>>>(A, B, D, M, N);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
+  template<typename T_in, typename T_out, uint32_t BM, uint32_t BN>
+  __global__ void partial_rms_norm_kernel(T_in const* A, T_out* D, uint32_t M, uint32_t N, float const* gamma, float* rms) {
+    assert(N % BN == 0);
+    assert(BN % blockDim.x == 0);
+
+    const uint32_t row = blockIdx.y * blockDim.y + threadIdx.y;
+    const uint32_t tile_row = row / BM;
+
+    const uint32_t tiles_per_row = N / BN;
+    const uint32_t lds_per_tile = BN / blockDim.x;
+
+    if (row < M) {
+      for (int iter_tile = 0; iter_tile < tiles_per_row; iter_tile++) {
+        const uint32_t tile_offset = iter_tile * BN;
+        float tile_row_ss = 0.0f;
+
+        for (int iter_ld = 0; iter_ld < lds_per_tile; iter_ld++) {
+          const uint32_t ld_offset = iter_ld * blockDim.x;
+          const uint32_t col = tile_offset + ld_offset + threadIdx.x;
+
+          const float a = to_float<T_in>(A[row * N + col]);
+
+          // compute tile-local, row-wise, squared sum
+          tile_row_ss += a * a;
+
+          // scale by rms weight gamma
+          const float g = gamma[col];
+          D[row * N + col] = from_float<T_out>(a * g);
+        }
+
+        // row-wise reduction
+        for (int r = 8; r > 0; r >>= 1) {
+          tile_row_ss += __shfl_down_sync(0xffffffffu, tile_row_ss, r, 16);
+        }
+
+        // store tile-local, row-wise, squared sum
+        if (threadIdx.x == 0) {
+          const uint32_t tile_row_offset = tile_row * tiles_per_row * BM;
+          const uint32_t tile_offset = iter_tile * BM;
+          const uint32_t row_offset = row % BM;
+          rms[tile_row_offset + tile_offset + row_offset] = tile_row_ss;
+        }
+      }
+    }
+  }
+
+  template<typename T_in, typename T_out, uint32_t BM, uint32_t BN>
+  __host__ void partial_rms_norm(T_in const* A, T_out* D, uint32_t M, uint32_t N, float const* gamma, float* rms) {
+    static_assert(std::is_same_v<T_in, __nv_bfloat16> || std::is_same_v<T_in, float>);
+    static_assert(std::is_same_v<T_out, __nv_bfloat16> || std::is_same_v<T_out, float>);
+
+    dim3 block(16, 16);
+    dim3 grid(1, (M + block.y - 1) / block.y);
+    partial_rms_norm_kernel<T_in, T_out, BM, BN><<<grid, block>>>(A, D, M, N, gamma, rms);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
   namespace nvfp4 {
     using bench::quantize::nvfp4::compute_sf_idx;
 
@@ -51,36 +163,6 @@ namespace bench::linalg {
       dim3 grid((N + block.x - 1) / block.x, (M + block.y - 1) / block.y);
       reference_gemm_kernel<<<grid, block>>>(A, B, SFA, SFB, D, M, N, K, gs_a, gs_b);
       CHECK_CUDA(cudaGetLastError());
-    }
-  }
-
-  namespace bf16 {
-    __global__
-    void reference_gemm_kernel(__nv_bfloat16 const* __restrict__ A, __nv_bfloat16 const* __restrict__ B,
-                               __nv_bfloat16* __restrict__ D,
-                               int M, int N, int K) {
-        int row = blockIdx.y * blockDim.y + threadIdx.y;
-        int col = blockIdx.x * blockDim.x + threadIdx.x;
-
-        if (row < M && col < N) {
-            float acc = 0.0f;
-            for (int k = 0; k < K; k++) {
-                float a = __bfloat162float(A[row * K + k]);
-                float b = __bfloat162float(B[col * K + k]);
-                acc += a * b;
-            }
-            D[row * N + col] = __float2bfloat16_rn(acc);
-        }
-    }
-
-    __host__
-    void reference_gemm(__nv_bfloat16 const*  __restrict__ A, __nv_bfloat16 const* __restrict__ B,
-                        __nv_bfloat16* __restrict__ D,
-                        int M, int N, int K) {
-        dim3 block(16, 16);
-        dim3 grid((N + block.x - 1) / block.x, (M + block.y - 1) / block.y);
-        reference_gemm_kernel<<<grid, block>>>(A, B, D, M, N, K);
-        CHECK_CUDA(cudaGetLastError());
     }
   }
 }
