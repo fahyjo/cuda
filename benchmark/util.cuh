@@ -128,7 +128,7 @@ namespace bench::util {
     std::cout << "abs mean: " << std::setw(12) << abs_mean << std::endl;
     std::cout << "abs max:  " << std::setw(12) << abs_max << std::endl;
     std::cout << "err mean: " << std::setw(12) << err_mean << std::endl;
-    std::cout << "err max:  " << std::setw(12) << err_max << std::endl << std::endl;
+    std::cout << "err max:  " << std::setw(12) << err_max << std::endl;
   }
 
 
