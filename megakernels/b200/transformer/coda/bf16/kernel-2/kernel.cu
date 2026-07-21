@@ -57,6 +57,8 @@ struct config {
   static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
   static constexpr uint32_t TASK_SIZE = 2 * _BM * _BN;
 
+  static constexpr uint32_t TMEM_MBARRIERS = 1;
+
   static_assert(_BM == 128);
   static_assert(_BN == 256);
   static_assert(_BK == 64);
@@ -190,10 +192,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
   const uint32_t load_pipe_addr = store_pipe_addr + (CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE);
 
   // set up mbarriers
-  __shared__ __align__(8) uint64_t __mbars[CONFIG::LOAD_PIPE_MBARRIERS + CONFIG::COMPUTE_PIPE_MBARRIERS + CONFIG::STORE_PIPE_MBARRIERS];
+  __shared__ __align__(8) uint64_t __mbars[CONFIG::LOAD_PIPE_MBARRIERS + CONFIG::COMPUTE_PIPE_MBARRIERS + CONFIG::STORE_PIPE_MBARRIERS + CONFIG::TMEM_MBARRIERS];
   const uint32_t load_pipe_mbar_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__mbars));
   const uint32_t compute_pipe_mbar_addr = load_pipe_mbar_addr + (CONFIG::LOAD_PIPE_MBARRIERS * 8);
   const uint32_t store_pipe_mbar_addr = compute_pipe_mbar_addr + (CONFIG::COMPUTE_PIPE_MBARRIERS * 8);
+  const uint32_t tmem_dealloc_mbar_addr = store_pipe_mbar_addr + (CONFIG::STORE_PIPE_MBARRIERS * 8);
 
   // set up tmem
   __shared__ uint32_t __tmem_base_addr;
@@ -234,6 +237,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       const uint32_t epi_mbar_addr = tma_mbar_addr + 8;
       asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(epi_mbar_addr), "r"(1));
     }
+
+    // initialize tmem dealloc mbarrier
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "r"(1));
 
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
@@ -395,7 +401,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // wait until there is at most one open, committed tma group
               asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(CONFIG::STORE_PIPE_DEPTH - 1) : "memory");
             } else {
-              // wait until there is at most one open, committed tma group
+              // wait until there is at most zero open, committed tma groups
               asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(0) : "memory");
             }
             
@@ -458,6 +464,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     const uint64_t gamma_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.gamma));
     const uint64_t rms_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.rms));
+    const uint32_t rms_lane_offset = ((store_warp_id * 32) + lane_id) * sizeof(float);
     
     const uint32_t tmem_base_addr = __tmem_base_addr + (((cta_rank * 128) + (store_warp_id * 32)) << 16);
     uint32_t tmem_buf_idx = 0;
@@ -467,6 +474,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
+      const uint32_t gamma_task_offset = task_n * CONFIG::BN * sizeof(float);
+      const uint32_t tmem_task_offset = tmem_buf_idx * CONFIG::BN;
+      const uint32_t rms_task_offset = (((task_m * 2 + cta_rank) * grid_n + task_n) * CONFIG::BM) * sizeof(float);
 
       // wait on compute mbarrier
       const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (tmem_buf_idx * 16);
@@ -478,7 +488,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       for (int iter_stage = 0; iter_stage < CONFIG::STORE_STAGES; iter_stage++) {
         // load gamma
         float gamma[CONFIG::STORE_TMA_K];
-        const uint32_t gamma_offset = ((task_n * CONFIG::BN) + (iter_stage * CONFIG::STORE_TMA_K)) * sizeof(float);
+        const uint32_t gamma_offset = gamma_task_offset + (iter_stage * CONFIG::STORE_TMA_K * sizeof(float));
         #pragma unroll
         for (int iter_ld = 0; iter_ld < CONFIG::STORE_TMA_K >> 3; iter_ld++) {
           const uint64_t gamma_addr = gamma_base_addr + gamma_offset + (iter_ld * 8 * sizeof(float));
@@ -491,7 +501,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // tmem -> rmem
         float mma[CONFIG::STORE_TMA_K];
-        const uint32_t tmem_offset = (tmem_buf_idx * CONFIG::BN) + (iter_stage * CONFIG::STORE_TMA_K);
+        const uint32_t tmem_offset = tmem_task_offset + (iter_stage * CONFIG::STORE_TMA_K);
         #pragma unroll
         for (int n = 0; n < CONFIG::STORE_TMA_K >> 6; n++) {
           const uint32_t col = n * 64;
@@ -600,34 +610,35 @@ __global__ void kernel(const __grid_constant__ globals g) {
       }
 
       // store tile-local, row-wise, squared sum
-      const uint64_t rms_offset = ((((task_m * 2 + cta_rank) * grid_n + task_n) * CONFIG::BM) + ((store_warp_id * 32) + lane_id)) * sizeof(float);
+      const uint64_t rms_offset = uint64_t(rms_task_offset) + uint64_t(rms_lane_offset);
       const uint64_t rms_addr = rms_base_addr + rms_offset;
       asm volatile("st.global.f32 [%0], %1;\n" :: "l"(rms_addr), "f"(tile_row_ss) : "memory");
 
-      // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
-      if (store_warp_id == 0 && elect_thread()) {
-        const uint32_t store_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
-        asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
+      // if there is another task
+      if (task_id + 2 * NUM_CLUSTERS < num_tasks) {
+        // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
+        if (store_warp_id == 0 && elect_thread()) {
+          const uint32_t store_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
+          asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
+        }
       }
-
+      
       // flip compute phase when cycle through tmem buffers
       tmem_buf_idx = (tmem_buf_idx + 1) % CONFIG::COMPUTE_PIPE_DEPTH;
       if (tmem_buf_idx == 0) {
         bitfield ^= 0x1;
       }
     }
-  }
 
-  // guarantee no cta exits the cluster while a peer cta may still write to its dsmem
-  // (cta 1 arrives on the cta 0 store mbarrier on every task, including the last one)
-  // actual bug - cta 1 arriving on cta 0 compute pip store mbarrier after cta 0 had exited
-  // potential bug is cta 0 / cta 1 freeing their tmem before the other is doing with theirs
-  // not sure if that is an actual problem - think it is
-  asm volatile("barrier.cluster.arrive.relaxed.aligned;\n");
-  asm volatile("barrier.cluster.wait.acquire.aligned;\n");
-  // deallocate tmem
-  if (warp_id == 4) {
-    asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "r"(CONFIG::BN * 2));
+    // deallocate tmem
+    if (warp_id == 4) {
+      if (elect_thread()) {
+        asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
+      }
+
+      mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
+      asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "r"(CONFIG::BN * 2));
+    }
   }
 }
 
@@ -841,9 +852,9 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl;
 
   // verify results
-  std::cout << "Check Correctness: D" << std::endl;
+  std::cout << "Check Correctness: GEMM + Residual + Partial Norm" << std::endl;
   util::check_correctness<__nv_bfloat16>(d_ptrs[0], ref_out_ptr, size_d);
-  std::cout << "Check Correctness: RMS" << std::endl;
+  std::cout << "Check Correctness: RMS Squared Sums" << std::endl;
   util::check_correctness<float>(rms_ptrs[0], ref_rms_ptr, size_rms);
   std::cout << std::endl;
 
@@ -881,7 +892,6 @@ int main() {
 
 
 // - rms err mean too high
-// - audit
 // ask about correctness results
 // - baseline
 // - optimizations
