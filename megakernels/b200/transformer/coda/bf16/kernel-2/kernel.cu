@@ -891,10 +891,7 @@ int main() {
 }
 
 
-// - rms err mean too high
-// ask about correctness results
 // - baseline
-// - optimizations
 // variations
 // - add second store warpgroup
 // - add tail store
