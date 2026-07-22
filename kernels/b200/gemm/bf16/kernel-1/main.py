@@ -1,7 +1,10 @@
 import modal
 import subprocess
 import sys
+from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent.parent
+LOCAL_DIR = Path.cwd()
 REMOTE_DIR = "/code"
 
 
@@ -10,7 +13,7 @@ image = (
   .entrypoint([])
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
-  .add_local_file("../common.mk", f"/common.mk")
+  .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
 )
 app = modal.App(name="b200-gemm-bf16", image=image)
 
@@ -39,8 +42,8 @@ def benchmark():
 
 @app.local_entrypoint()
 def main(mode: str):
-    if mode == "benchmark":
-        benchmark.remote()
-    
-    else:
-        sys.exit(1)
+  if mode == "benchmark":
+    benchmark.remote()
+
+  else:
+    sys.exit(1)
