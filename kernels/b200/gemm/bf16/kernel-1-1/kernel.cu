@@ -411,27 +411,29 @@ __global__ void kernel(const __grid_constant__ globals g) {
           float mma[CONFIG::STORE_TMA_K];
           const uint32_t tmem_offset = tmem_task_offset + (iter_stage * CONFIG::STORE_TMA_K);
           #pragma unroll
-          for (int m = 0; m < 2; m++) {
-            const uint32_t row = m * 16;
-            const uint32_t idx_base = m * (CONFIG::STORE_TMA_K >> 1);
+          for (int n = 0; n < CONFIG::STORE_TMA_K >> 6; n++) {
+            const uint32_t col = n * 64;
 
-            #pragma unroll
-            for (int n = 0; n < CONFIG::STORE_TMA_K >> 6; n++) {
-              const uint32_t col = n * 64;
-
-              const uint32_t tmem_addr = tmem_base_addr + tmem_offset + (row << 16) + col;
-              const uint32_t idx = idx_base + (n * 32);
-              asm volatile("tcgen05.ld.sync.aligned.16x256b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
-                          : "=f"(mma[idx]),      "=f"(mma[idx + 1]),  "=f"(mma[idx + 2]),  "=f"(mma[idx + 3]),
-                            "=f"(mma[idx + 4]),  "=f"(mma[idx + 5]),  "=f"(mma[idx + 6]),  "=f"(mma[idx + 7]),
-                            "=f"(mma[idx + 8]),  "=f"(mma[idx + 9]),  "=f"(mma[idx + 10]), "=f"(mma[idx + 11]),
-                            "=f"(mma[idx + 12]), "=f"(mma[idx + 13]), "=f"(mma[idx + 14]), "=f"(mma[idx + 15]),
-                            "=f"(mma[idx + 16]), "=f"(mma[idx + 17]), "=f"(mma[idx + 18]), "=f"(mma[idx + 19]),
-                            "=f"(mma[idx + 20]), "=f"(mma[idx + 21]), "=f"(mma[idx + 22]), "=f"(mma[idx + 23]),
-                            "=f"(mma[idx + 24]), "=f"(mma[idx + 25]), "=f"(mma[idx + 26]), "=f"(mma[idx + 27]),
-                            "=f"(mma[idx + 28]), "=f"(mma[idx + 29]), "=f"(mma[idx + 30]), "=f"(mma[idx + 31])
-                          : "r"(tmem_addr));
-            }
+            const uint32_t tmem_addr = tmem_base_addr + tmem_offset + col;
+            const uint32_t idx = n * 64;
+            asm volatile("tcgen05.ld.sync.aligned.32x32b.x64.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
+                        : "=f"(mma[idx]),      "=f"(mma[idx + 1]),  "=f"(mma[idx + 2]),  "=f"(mma[idx + 3]),
+                          "=f"(mma[idx + 4]),  "=f"(mma[idx + 5]),  "=f"(mma[idx + 6]),  "=f"(mma[idx + 7]),
+                          "=f"(mma[idx + 8]),  "=f"(mma[idx + 9]),  "=f"(mma[idx + 10]), "=f"(mma[idx + 11]),
+                          "=f"(mma[idx + 12]), "=f"(mma[idx + 13]), "=f"(mma[idx + 14]), "=f"(mma[idx + 15]),
+                          "=f"(mma[idx + 16]), "=f"(mma[idx + 17]), "=f"(mma[idx + 18]), "=f"(mma[idx + 19]),
+                          "=f"(mma[idx + 20]), "=f"(mma[idx + 21]), "=f"(mma[idx + 22]), "=f"(mma[idx + 23]),
+                          "=f"(mma[idx + 24]), "=f"(mma[idx + 25]), "=f"(mma[idx + 26]), "=f"(mma[idx + 27]),
+                          "=f"(mma[idx + 28]), "=f"(mma[idx + 29]), "=f"(mma[idx + 30]), "=f"(mma[idx + 31]),
+                          "=f"(mma[idx + 32]), "=f"(mma[idx + 33]), "=f"(mma[idx + 34]), "=f"(mma[idx + 35]),
+                          "=f"(mma[idx + 36]), "=f"(mma[idx + 37]), "=f"(mma[idx + 38]), "=f"(mma[idx + 39]),
+                          "=f"(mma[idx + 40]), "=f"(mma[idx + 41]), "=f"(mma[idx + 42]), "=f"(mma[idx + 43]),
+                          "=f"(mma[idx + 44]), "=f"(mma[idx + 45]), "=f"(mma[idx + 46]), "=f"(mma[idx + 47]),
+                          "=f"(mma[idx + 48]), "=f"(mma[idx + 49]), "=f"(mma[idx + 50]), "=f"(mma[idx + 51]),
+                          "=f"(mma[idx + 52]), "=f"(mma[idx + 53]), "=f"(mma[idx + 54]), "=f"(mma[idx + 55]),
+                          "=f"(mma[idx + 56]), "=f"(mma[idx + 57]), "=f"(mma[idx + 58]), "=f"(mma[idx + 59]),
+                          "=f"(mma[idx + 60]), "=f"(mma[idx + 61]), "=f"(mma[idx + 62]), "=f"(mma[idx + 63])
+                        : "r"(tmem_addr));
           }
           asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
@@ -445,6 +447,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
           const uint32_t store_buf_base_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
           const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
+          const uint32_t swizzle_base_addr = warp_base_addr + ((lane_id >> 3) * 8 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
 
           // wait until there is at most one open, committed tma group
           asm volatile("cp.async.bulk.wait_group %0;\n" :: "n"(CONFIG::STORE_PIPE_DEPTH - 1) : "memory");
@@ -454,21 +457,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t row = lane_id & 0x7;
           const uint32_t row_offset = row * CONFIG::STORE_PIPE_BUFFER_WIDTH;
           #pragma unroll
-          for (int m = 0; m < 2; m++) {
-            const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * CONFIG::STORE_PIPE_BUFFER_WIDTH) + (((lane_id % 16) / 8) * 8 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
-            const uint32_t idx_base = m * (CONFIG::STORE_TMA_K >> 2);
+          for (int n = 0; n < CONFIG::STORE_TMA_K >> 3; n++) {
+            const uint32_t swizzle_col = n ^ row;
+            const uint32_t swizzle_offset = row_offset + (swizzle_col * 16);
 
-            #pragma unroll
-            for (int n = 0; n < CONFIG::STORE_TMA_K >> 4; n++) {
-              const uint32_t col = (n * 2) + (lane_id >> 4);
-              const uint32_t swizzle_col = col ^ row;
-              const uint32_t swizzle_offset = row_offset + (swizzle_col * 16);
-
-              const uint32_t swizzle_addr = swizzle_base_addr + swizzle_offset;
-              const uint32_t idx = idx_base + (n * 4);
-              asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
-                          :: "r"(swizzle_addr), "r"(mma_bf16[idx]), "r"(mma_bf16[idx + 1]), "r"(mma_bf16[idx + 2]), "r"(mma_bf16[idx + 3]) : "memory");
-            }
+            const uint32_t swizzle_addr = swizzle_base_addr + swizzle_offset;
+            const uint32_t idx = n * 4;
+            asm volatile("st.shared::cta.v4.b32 [%0], {%1, %2, %3, %4};\n"
+                        :: "r"(swizzle_addr), "r"(mma_bf16[idx]), "r"(mma_bf16[idx + 1]), "r"(mma_bf16[idx + 2]), "r"(mma_bf16[idx + 3]) : "memory");
           }
 
           // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
@@ -513,27 +509,29 @@ __global__ void kernel(const __grid_constant__ globals g) {
           float mma[CONFIG::STORE_TMA_K];
           const uint32_t tmem_offset = tmem_task_offset + (iter_stage * CONFIG::STORE_TMA_K);
           #pragma unroll
-          for (int m = 0; m < 2; m++) {
-            const uint32_t row = m * 16;
-            const uint32_t idx_base = m * (CONFIG::STORE_TMA_K >> 1);
+          for (int n = 0; n < CONFIG::STORE_TMA_K >> 6; n++) {
+            const uint32_t col = n * 64;
 
-            #pragma unroll
-            for (int n = 0; n < CONFIG::STORE_TMA_K >> 6; n++) {
-              const uint32_t col = n * 64;
-
-              const uint32_t tmem_addr = tmem_base_addr + tmem_offset + (row << 16) + col;
-              const uint32_t idx = idx_base + (n * 32);
-              asm volatile("tcgen05.ld.sync.aligned.16x256b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
-                          : "=f"(mma[idx]),      "=f"(mma[idx + 1]),  "=f"(mma[idx + 2]),  "=f"(mma[idx + 3]),
-                            "=f"(mma[idx + 4]),  "=f"(mma[idx + 5]),  "=f"(mma[idx + 6]),  "=f"(mma[idx + 7]),
-                            "=f"(mma[idx + 8]),  "=f"(mma[idx + 9]),  "=f"(mma[idx + 10]), "=f"(mma[idx + 11]),
-                            "=f"(mma[idx + 12]), "=f"(mma[idx + 13]), "=f"(mma[idx + 14]), "=f"(mma[idx + 15]),
-                            "=f"(mma[idx + 16]), "=f"(mma[idx + 17]), "=f"(mma[idx + 18]), "=f"(mma[idx + 19]),
-                            "=f"(mma[idx + 20]), "=f"(mma[idx + 21]), "=f"(mma[idx + 22]), "=f"(mma[idx + 23]),
-                            "=f"(mma[idx + 24]), "=f"(mma[idx + 25]), "=f"(mma[idx + 26]), "=f"(mma[idx + 27]),
-                            "=f"(mma[idx + 28]), "=f"(mma[idx + 29]), "=f"(mma[idx + 30]), "=f"(mma[idx + 31])
-                          : "r"(tmem_addr));
-            }
+            const uint32_t tmem_addr = tmem_base_addr + tmem_offset + col;
+            const uint32_t idx = n * 64;
+            asm volatile("tcgen05.ld.sync.aligned.32x32b.x64.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
+                        : "=f"(mma[idx]),      "=f"(mma[idx + 1]),  "=f"(mma[idx + 2]),  "=f"(mma[idx + 3]),
+                          "=f"(mma[idx + 4]),  "=f"(mma[idx + 5]),  "=f"(mma[idx + 6]),  "=f"(mma[idx + 7]),
+                          "=f"(mma[idx + 8]),  "=f"(mma[idx + 9]),  "=f"(mma[idx + 10]), "=f"(mma[idx + 11]),
+                          "=f"(mma[idx + 12]), "=f"(mma[idx + 13]), "=f"(mma[idx + 14]), "=f"(mma[idx + 15]),
+                          "=f"(mma[idx + 16]), "=f"(mma[idx + 17]), "=f"(mma[idx + 18]), "=f"(mma[idx + 19]),
+                          "=f"(mma[idx + 20]), "=f"(mma[idx + 21]), "=f"(mma[idx + 22]), "=f"(mma[idx + 23]),
+                          "=f"(mma[idx + 24]), "=f"(mma[idx + 25]), "=f"(mma[idx + 26]), "=f"(mma[idx + 27]),
+                          "=f"(mma[idx + 28]), "=f"(mma[idx + 29]), "=f"(mma[idx + 30]), "=f"(mma[idx + 31]),
+                          "=f"(mma[idx + 32]), "=f"(mma[idx + 33]), "=f"(mma[idx + 34]), "=f"(mma[idx + 35]),
+                          "=f"(mma[idx + 36]), "=f"(mma[idx + 37]), "=f"(mma[idx + 38]), "=f"(mma[idx + 39]),
+                          "=f"(mma[idx + 40]), "=f"(mma[idx + 41]), "=f"(mma[idx + 42]), "=f"(mma[idx + 43]),
+                          "=f"(mma[idx + 44]), "=f"(mma[idx + 45]), "=f"(mma[idx + 46]), "=f"(mma[idx + 47]),
+                          "=f"(mma[idx + 48]), "=f"(mma[idx + 49]), "=f"(mma[idx + 50]), "=f"(mma[idx + 51]),
+                          "=f"(mma[idx + 52]), "=f"(mma[idx + 53]), "=f"(mma[idx + 54]), "=f"(mma[idx + 55]),
+                          "=f"(mma[idx + 56]), "=f"(mma[idx + 57]), "=f"(mma[idx + 58]), "=f"(mma[idx + 59]),
+                          "=f"(mma[idx + 60]), "=f"(mma[idx + 61]), "=f"(mma[idx + 62]), "=f"(mma[idx + 63])
+                        : "r"(tmem_addr));
           }
           asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
@@ -547,26 +545,20 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
           const uint32_t store_buf_base_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
           const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
+          const uint32_t swizzle_base_addr = warp_base_addr + ((lane_id >> 3) * 8 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
 
           // rmem -> smem
           const uint32_t row = lane_id & 0x7;
           const uint32_t row_offset = row * CONFIG::STORE_PIPE_BUFFER_WIDTH;
           #pragma unroll
-          for (int m = 0; m < 2; m++) {
-            const uint32_t swizzle_base_addr = warp_base_addr + (m * 16 * CONFIG::STORE_PIPE_BUFFER_WIDTH) + (((lane_id % 16) / 8) * 8 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
-            const uint32_t idx_base = m * (CONFIG::STORE_TMA_K >> 2);
+          for (int n = 0; n < CONFIG::STORE_TMA_K >> 3; n++) {
+            const uint32_t swizzle_col = n ^ row;
+            const uint32_t swizzle_offset = row_offset + (swizzle_col * 16);
 
-            #pragma unroll
-            for (int n = 0; n < CONFIG::STORE_TMA_K >> 4; n++) {
-              const uint32_t col = (n * 2) + (lane_id >> 4);
-              const uint32_t swizzle_col = col ^ row;
-              const uint32_t swizzle_offset = row_offset + (swizzle_col * 16);
-
-              const uint32_t swizzle_addr = swizzle_base_addr + swizzle_offset;
-              const uint32_t idx = idx_base + (n * 4);
-              asm volatile("stmatrix.sync.aligned.m8n8.x4.shared::cta.b16 [%0], {%1, %2, %3, %4};\n"
-                          :: "r"(swizzle_addr), "r"(mma_bf16[idx]), "r"(mma_bf16[idx + 1]), "r"(mma_bf16[idx + 2]), "r"(mma_bf16[idx + 3]) : "memory");
-            }
+            const uint32_t swizzle_addr = swizzle_base_addr + swizzle_offset;
+            const uint32_t idx = n * 4;
+            asm volatile("st.shared::cta.v4.b32 [%0], {%1, %2, %3, %4};\n"
+                        :: "r"(swizzle_addr), "r"(mma_bf16[idx]), "r"(mma_bf16[idx + 1]), "r"(mma_bf16[idx + 2]), "r"(mma_bf16[idx + 3]) : "memory");
           }
 
           // guarantee all stmatrix operations have been executed and are visible to every other thread in warpgroup
