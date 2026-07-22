@@ -391,7 +391,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
         const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
         const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
-        const uint32_t task_offset_col = task_n * CONFIG::STORE_STAGES;
+        const uint32_t col_task_offset = task_n * CONFIG::STORE_STAGES;
 
         for (int iter_stage = 0; iter_stage < CONFIG::STORE_STAGES / CONFIG::STORE_PIPE_DEPTH; iter_stage++) {
           const uint32_t stage_offset_col = iter_stage * CONFIG::STORE_PIPE_DEPTH;
@@ -413,7 +413,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma load
             const uint32_t buf_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
-            const uint32_t offset_col = task_offset_col + stage_offset_col + iter_tma;
+            const uint32_t offset_col = col_task_offset + stage_offset_col + iter_tma;
             asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
                         :: "r"(buf_addr), "l"((const void*)&g.r_tmap), "r"(0), "r"(offset_m), "r"(offset_col), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
 
@@ -429,7 +429,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma store
             const uint32_t buf_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
-            const uint32_t offset_col = task_offset_col + stage_offset_col + iter_tma;
+            const uint32_t offset_col = col_task_offset + stage_offset_col + iter_tma;
             asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2, %3}], [%4], %5;\n"
                         :: "l"((const void*)&g.d_tmap), "r"(0), "r"(offset_m), "r"(offset_col), "r"(buf_addr), "l"(cache_policy) : "memory");
 
