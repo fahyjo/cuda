@@ -413,9 +413,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma load
             const uint32_t buf_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
-            const uint32_t offset_col = col_task_offset + stage_offset_col + iter_tma;
+            const uint32_t col_offset = col_task_offset + stage_offset_col + iter_tma;
             asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                        :: "r"(buf_addr), "l"((const void*)&g.r_tmap), "r"(0), "r"(offset_m), "r"(offset_col), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+                        :: "r"(buf_addr), "l"((const void*)&g.r_tmap), "r"(0), "r"(offset_m), "r"(col_offset), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
 
             // cycle through store pipe buffers
             buf_idx = (buf_idx + 1) % CONFIG::STORE_PIPE_DEPTH;
@@ -429,9 +429,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma store
             const uint32_t buf_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
-            const uint32_t offset_col = col_task_offset + stage_offset_col + iter_tma;
+            const uint32_t col_offset = col_task_offset + stage_offset_col + iter_tma;
             asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2, %3}], [%4], %5;\n"
-                        :: "l"((const void*)&g.d_tmap), "r"(0), "r"(offset_m), "r"(offset_col), "r"(buf_addr), "l"(cache_policy) : "memory");
+                        :: "l"((const void*)&g.d_tmap), "r"(0), "r"(offset_m), "r"(col_offset), "r"(buf_addr), "l"(cache_policy) : "memory");
 
             // commit tma
             asm volatile("cp.async.bulk.commit_group;\n");
