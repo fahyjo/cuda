@@ -90,7 +90,7 @@ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Initialized device memory" << std::endl;
 
   // compute reference GEMM on device
-  linalg::bf16::reference_gemm(a_ptrs[0], b_ptrs[0], ref_ptr, M, N, K);
+  linalg::matmul<__nv_bfloat16, __nv_bfloat16>(a_ptrs[0], b_ptrs[0], ref_ptr, M, N, K);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Computed reference GEMM on device" << std::endl;
 
@@ -169,7 +169,8 @@ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl;
 
   // verify results
-  util::check_correctness(d_ptrs[0], ref_ptr, size_d);
+  util::check_correctness<__nv_bfloat16>(d_ptrs[0], ref_ptr, size_d);
+  std::cout << std::endl;
 
   // cleanup
   CHECK_CUDA(cudaEventDestroy(start));
