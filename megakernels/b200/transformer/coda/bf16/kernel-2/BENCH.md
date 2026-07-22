@@ -1,4 +1,4 @@
-# CODA BF16 Kernel 2
+# CODA BF16 GEMM + Residual + Partial Norm Bench
 
 config<128, 256, 64, 64, 64, 16, 5, 2, TASK_MODE, GROUP_SIZE>
 
