@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent.parent
-LOCAL_DIR = Path.cwd()
 REMOTE_DIR = "/code"
 
 
