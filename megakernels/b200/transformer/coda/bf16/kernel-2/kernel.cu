@@ -391,9 +391,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
         const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
         const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
-        const uint32_t offset_col = task_n * CONFIG::STORE_STAGES;
+        const uint32_t task_offset_col = task_n * CONFIG::STORE_STAGES;
 
         for (int iter_stage = 0; iter_stage < CONFIG::STORE_STAGES / CONFIG::STORE_PIPE_DEPTH; iter_stage++) {
+          const uint32_t stage_offset_col = iter_stage * CONFIG::STORE_PIPE_DEPTH;
           
           #pragma unroll
           for (int iter_tma = 0; iter_tma < CONFIG::STORE_PIPE_DEPTH; iter_tma++) {
@@ -412,9 +413,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma load
             const uint32_t buf_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
+            const uint32_t offset_col = task_offset_col + stage_offset_col + iter_tma;
             asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                        :: "r"(buf_addr), "l"((const void*)&g.r_tmap), "r"(0), "r"(offset_m), "r"(offset_col + (iter_stage * CONFIG::STORE_PIPE_DEPTH) + iter_tma), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+                        :: "r"(buf_addr), "l"((const void*)&g.r_tmap), "r"(0), "r"(offset_m), "r"(offset_col), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
 
+            // cycle through store pipe buffers
             buf_idx = (buf_idx + 1) % CONFIG::STORE_PIPE_DEPTH;
           }
 
@@ -426,12 +429,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
             // issue tma store
             const uint32_t buf_addr = store_pipe_addr + (buf_idx * CONFIG::STORE_PIPE_BUFFER_SIZE);
+            const uint32_t offset_col = task_offset_col + stage_offset_col + iter_tma;
             asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2, %3}], [%4], %5;\n"
-                        :: "l"((const void*)&g.d_tmap), "r"(0), "r"(offset_m), "r"(offset_col + (iter_stage * CONFIG::STORE_PIPE_DEPTH) + iter_tma), "r"(buf_addr), "l"(cache_policy) : "memory");
+                        :: "l"((const void*)&g.d_tmap), "r"(0), "r"(offset_m), "r"(offset_col), "r"(buf_addr), "l"(cache_policy) : "memory");
 
             // commit tma
             asm volatile("cp.async.bulk.commit_group;\n");
             
+            // cycle through store pipe buffers
             buf_idx = (buf_idx + 1) % CONFIG::STORE_PIPE_DEPTH;
           }
 
@@ -614,19 +619,19 @@ __global__ void kernel(const __grid_constant__ globals g) {
       const uint64_t rms_addr = rms_base_addr + rms_offset;
       asm volatile("st.global.f32 [%0], %1;\n" :: "l"(rms_addr), "f"(tile_row_ss) : "memory");
 
-      // if there is another task
-      if (task_id + 2 * NUM_CLUSTERS < num_tasks) {
+      // there is another task
+      if (task_id + NUM_CLUSTERS < num_tasks) {
         // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
         if (store_warp_id == 0 && elect_thread()) {
           const uint32_t store_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
           asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
         }
-      }
-      
-      // flip compute phase when cycle through tmem buffers
-      tmem_buf_idx = (tmem_buf_idx + 1) % CONFIG::COMPUTE_PIPE_DEPTH;
-      if (tmem_buf_idx == 0) {
-        bitfield ^= 0x1;
+
+        // flip compute phase when cycle through tmem buffers
+        tmem_buf_idx = (tmem_buf_idx + 1) % CONFIG::COMPUTE_PIPE_DEPTH;
+        if (tmem_buf_idx == 0) {
+          bitfield ^= 0x1;
+        }
       }
     }
 
@@ -889,10 +894,3 @@ int main() {
   benchmark<config<128, 256, 64, 64, 64, 16, 5, 2, 1, 8>>(8192, 8192, 8192);
   benchmark<config<128, 256, 64, 64, 64, 16, 5, 2, 1, 8>>(16384, 16384, 16384);
 }
-
-
-// - baseline
-// variations
-// - add second store warpgroup
-// - add tail store
-// - try with residual in tmem and have accumulate for very first mma as well
