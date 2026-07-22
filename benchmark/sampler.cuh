@@ -94,9 +94,9 @@ struct Sampler {
         energy_j = (energy_end_mj - energy_start_mj) / 1000ULL;
     }
 
-    void report(const char* tag) const {
-        auto report_samples = [tag](const char* label, const std::vector<unsigned int>& v, double scale, const char* unit) {
-            std::cout << tag << " " << label << ":";
+    void report() const {
+        auto report_samples = [](const char* label, const std::vector<unsigned int>& v, double scale, const char* unit) {
+            std::cout << label << ":";
             if (v.empty()) { std::cout << " (no samples)" << std::endl; return; }
 
             unsigned int min = *std::min_element(v.begin(), v.end());
@@ -108,8 +108,8 @@ struct Sampler {
                       << " (" << v.size() << " samples)" << std::endl;
         };
 
-        auto report_throttle = [tag](unsigned long long r) {
-            std::cout << tag << " Throttle:";
+        auto report_throttle = [](unsigned long long r) {
+            std::cout << "Throttle:";
             if (r == 0ULL || r == nvmlClocksEventReasonNone) { std::cout << " none" << std::endl; return; }
 
             struct { unsigned long long bit; const char* name; } reasons[] = {
@@ -133,9 +133,9 @@ struct Sampler {
             std::cout << std::endl;
         };
 
-        std::cout << tag << " Pstate: P" << static_cast<int>(pstate) << std::endl;
-        std::cout << tag << " Power Limit: " << power_limit_mw * 1e-3 << " W" << std::endl;
-        std::cout << tag << " Energy Draw: " << energy_j << " J" << std::endl;
+        std::cout << "Pstate: P" << static_cast<int>(pstate) << std::endl;
+        std::cout << "Power Limit: " << power_limit_mw * 1e-3 << " W" << std::endl;
+        std::cout << "Energy Draw: " << energy_j << " J" << std::endl;
 
         report_samples("SM Clock", sm_clock_mhz, 1.0, "MHz");
         report_samples("Mem Clock", mem_clock_mhz, 1.0, "MHz");
