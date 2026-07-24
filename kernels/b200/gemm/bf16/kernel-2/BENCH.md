@@ -2,7 +2,7 @@
 
 ## Overview
 
-`% cuBLAS` and `% cuBLASLt` are the 5-run average throughput as a percentage of the respective bf16 baseline (`baselines/cublas`, `baselines/cublaslt`) for the matching warmup config.
+`% cuBLAS` and `% cuBLASLt` are the 5-run average throughput as a percentage of the respective bf16 baseline (`baselines/cublas`, `baselines/cublaslt`).
 
 ### 10 Warmup Iterations
 
