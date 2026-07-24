@@ -4,7 +4,7 @@
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/code -w /code/megakernels/b200/transformer/coda/bf16/kernel-2/ $(DOCKER_IMAGE)
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/code -w /code/megakernels/blackwell/transformer/coda/bf16/kernel-2/ $(DOCKER_IMAGE)
     ROOT := /code
 else
     CMD_PREFIX :=

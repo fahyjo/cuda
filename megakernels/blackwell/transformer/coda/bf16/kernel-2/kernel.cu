@@ -772,7 +772,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
   std::vector<globals> g;
   for (int i = 0; i < buf_count; i++) {
-      g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], r_tmaps[i], M, N, K, gamma_ptrs[i], rms_ptrs[i]});
+    g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], r_tmaps[i], M, N, K, gamma_ptrs[i], rms_ptrs[i]});
   }
 
   // set kernel attributes

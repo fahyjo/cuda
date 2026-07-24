@@ -1,14 +1,8 @@
-# CODA BF16 GEMM + Residual + Partial Norm Bench
-
-config<128, 256, 64, 64, 64, 16, 5, 2, TASK_MODE, GROUP_SIZE>
-
-1024/2048/4096 use raster order (TASK_MODE=0); 8192/16384 use CTA swizzle (TASK_MODE=1, GROUP_SIZE=8).
+# GEMM + Residual + Partial RMSNorm Bench
 
 ## Overview
 
-Per-run throughput (TFLOPS), all `make bench` invocations.
-
-`% cuBLAS` and `% cuBLASLt` are the 5-run average throughput as a percentage of the respective bf16 plain-GEMM baseline (`gemm/bf16/baselines/cublas`, `gemm/bf16/baselines/cublaslt`) for the matching warmup config. Since this kernel fuses residual + partial RMSNorm on top of the GEMM, the plain-GEMM baseline is a throughput upper bound.
+`% cuBLAS` and `% cuBLASLt` are the 5-run average throughput as a percentage of the respective bf16 plain-GEMM baseline (`gemm/bf16/baselines/cublas`, `gemm/bf16/baselines/cublaslt`). This kernel fuses residual + partial RMSNorm into the GEMM epilogue, and therefore the plain-GEMM baseline is a throughput upper bound.
 
 ### 10 Warmup Iterations
 
