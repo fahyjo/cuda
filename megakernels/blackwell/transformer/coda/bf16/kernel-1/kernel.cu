@@ -778,7 +778,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
   // verify results
   std::cout << "Check Correctness: GEMM + RMSNorm Scale + RoPe" << std::endl;
-  util::check_correctness<__nv_bfloat16>(d_ptrs[0], ref_rope_ptr, size_d, N);
+  util::check_correctness<__nv_bfloat16>(d_ptrs[0], ref_rope_ptr, size_d);
   std::cout << std::endl;
 
   // clean up
