@@ -14,7 +14,7 @@ image = (
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
 )
-app = modal.App(name="b200-gemm-bf16", image=image)
+app = modal.App(name="blackwell-bf16-gemm-single-accumulate", image=image)
 
 
 def run_kernel():

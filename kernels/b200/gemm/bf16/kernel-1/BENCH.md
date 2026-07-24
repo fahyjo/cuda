@@ -1,4 +1,4 @@
-# BF16 Single Accumulate Kernel Bench
+# GEMM Single Accumulate Bench
 
 ## Overview
 
