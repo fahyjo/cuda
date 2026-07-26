@@ -477,10 +477,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
                     : "r"(tmem_addr));
         asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
-        if (((n + 1 == CONFIG::BN >> 7)) && store_warp_id == 0 && elect_thread()) {
+        if ((n + 1) == (CONFIG::BN >> 7)) {
+          // guarantee every warp in the warpgroup has drained tmem before signaling that it is safe to accumulate into tmem
+          asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
+
           // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
-          const uint32_t store_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
-          asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
+          if (store_warp_id == 0 && elect_thread()) {
+            const uint32_t store_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
+            asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
+          }
         }
 
         // scale by row-wise RMS factor
@@ -501,9 +506,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
 
         // f32 -> bf16
+        const uint32_t idx = n * (CONFIG::BN >> 2);
         #pragma unroll
         for (int iter_pack = 0; iter_pack < CONFIG::BN >> 2; iter_pack++) {
-          const uint32_t idx = n * (CONFIG::BN >> 2);
           nv_bfloat162 packed = __float22bfloat162_rn({mma[iter_pack * 2], mma[iter_pack * 2 + 1]});
           mma_bf16[idx + iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
         }
@@ -536,6 +541,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // guarantee all st.shared::cta operations have been executed and are visible to every other thread in warpgroup
         asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
+        // smem -> gmem
         if (store_warp_id == 0 && elect_thread()) {
           // guarantee all st.shared::cta operations are visible to async proxy
           asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
@@ -557,12 +563,16 @@ __global__ void kernel(const __grid_constant__ globals g) {
       bitfield ^= 0x1;
     }
 
-    // deallocate tmem
-    if (warp_id == 4) {
+    // guarantee store warpgroup 0 and store warpgroup 1 are finished with tmem
+    asm volatile("bar.sync %0, %1;\n" :: "r"(3), "n"(2 * WARPGROUP_SIZE) : "memory");
+
+    if (store_warpgroup_id == 0 && store_warp_id == 0) {
+      // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
       if (elect_thread()) {
         asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
       }
 
+      // deallocate tmem
       mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
       asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "r"(CONFIG::BN * 2));
     }
@@ -660,7 +670,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
-  // compute GEMM + RMS Norm Scale + RoPe on device
+  // compute reference GEMM + RMSNorm Scale + RoPe on device
   linalg::matmul<__nv_bfloat16, float>(a_ptrs[0], b_ptrs[0], ref_gemm_ptr, M, N, K);
   CHECK_CUDA(cudaDeviceSynchronize());
 
@@ -776,7 +786,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl;
 
   // verify results
-  std::cout << "Check Correctness: GEMM + RMSNorm Scale + RoPe" << std::endl;
+  std::cout << "Check Correctness: GEMM + RMSNormScale + RoPe" << std::endl;
   util::check_correctness<__nv_bfloat16>(d_ptrs[0], ref_rope_ptr, size_d);
   std::cout << std::endl;
 
