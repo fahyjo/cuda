@@ -4,37 +4,39 @@
 
 This kernel fuses an RMSNorm scale and SwiGLU into the bf16 GEMM epilogue. Throughput is reported in TFLOP/s (`2·M·N·K / runtime`), averaged over 100 benchmark iterations per run on a single B200 (Modal). Each row reports 5 runs of `make bench` plus their average, at a fixed warmup-iteration count. Inputs are drawn from a uniform distribution [-1, 1]; correctness is checked against a reference GEMM + RMSNorm Scale + SwiGLU.
 
+`% cuBLAS` and `% cuBLASLt` are the 5-run average throughput as a percentage of the respective bf16 plain-GEMM baseline (`kernels/b200/gemm/bf16/baselines/cublas`, `kernels/b200/gemm/bf16/baselines/cublaslt`) for the matching warmup config. This kernel fuses an RMSNorm scale + SwiGLU into the GEMM epilogue, and therefore the plain-GEMM baseline is a throughput upper bound.
+
 ### 10 Warmup Iterations
 
-| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      |
-|-------------|---------|---------|---------|---------|---------|----------|
-| 1024        | 131.899 | 133.057 | 132.902 | 133.071 | 132.062 | 132.598  |
-| 2048        | 659.223 | 668.407 | 656.129 | 661.049 | 657.930 | 660.548  |
-| 4096        | 1502.83 | 1523.28 | 1487.01 | 1501.48 | 1488.66 | 1500.652 |
-| 8192        | 1554.81 | 1607.49 | 1568.72 | 1645.33 | 1538.88 | 1583.046 |
-| 16384       | 1380.93 | 1453.73 | 1401.64 | 1360.60 | 1292.01 | 1377.782 |
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLAS | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|----------|------------|
+| 1024        | 133.407 | 132.396 | 131.568 | 132.315 | 133.068 | 132.551  | 27.4     | 27.4       |
+| 2048        | 675.921 | 659.741 | 656.908 | 668.423 | 649.022 | 662.003  | 53.8     | 53.8       |
+| 4096        | 1499.47 | 1477.33 | 1539.31 | 1494.95 | 1513.51 | 1504.914 | 100.1    | 100.2      |
+| 8192        | 1666.13 | 1543.08 | 1649.85 | 1589.71 | 1664.27 | 1622.608 | 106.6    | 105.3      |
+| 16384       | 1384.18 | 1336.85 | 1478.87 | 1435.66 | 1427.27 | 1412.566 | 98.1     | 98.6       |
 
 ### 500 Warmup Iterations
 
-| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      |
-|-------------|---------|---------|---------|---------|---------|----------|
-| 1024        | 132.312 | 132.807 | 132.650 | 132.984 | 133.153 | 132.781  |
-| 2048        | 668.091 | 671.895 | 670.820 | 670.820 | 674.063 | 671.138  |
-| 4096        | 1360.13 | 1486.34 | 1440.06 | 1412.35 | 1330.33 | 1405.842 |
-| 8192        | 1433.93 | 1490.67 | 1496.90 | 1421.55 | 1372.76 | 1443.162 |
-| 16384       | 1280.06 | 1425.58 | 1444.62 | 1381.09 | 1277.44 | 1361.758 |
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLAS | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|----------|------------|
+| 1024        | 132.480 | 132.970 | 132.652 | 132.815 | 132.480 | 132.679  | 27.2     | 27.2       |
+| 2048        | 670.820 | 676.782 | 670.276 | 672.973 | 670.820 | 672.334  | 53.2     | 53.8       |
+| 4096        | 1410.59 | 1375.33 | 1438.70 | 1364.14 | 1300.94 | 1377.940 | 100.6    | 102.6      |
+| 8192        | 1419.49 | 1442.35 | 1456.47 | 1417.50 | 1318.11 | 1410.784 | 104.1    | 104.2      |
+| 16384       | 1329.68 | 1474.05 | 1318.16 | 1390.71 | 1320.75 | 1366.670 | 98.2     | 97.5       |
 
 ## 10 Warmup Iterations
 
 Averaged over 5 runs (`make bench`), 10 warmup iterations, uniform distribution [-1, 1].
 
-| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      |
-|-------------|---------|---------|---------|---------|---------|----------|
-| 1024        | 131.899 | 133.057 | 132.902 | 133.071 | 132.062 | 132.598  |
-| 2048        | 659.223 | 668.407 | 656.129 | 661.049 | 657.930 | 660.548  |
-| 4096        | 1502.83 | 1523.28 | 1487.01 | 1501.48 | 1488.66 | 1500.652 |
-| 8192        | 1554.81 | 1607.49 | 1568.72 | 1645.33 | 1538.88 | 1583.046 |
-| 16384       | 1380.93 | 1453.73 | 1401.64 | 1360.60 | 1292.01 | 1377.782 |
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLAS | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|----------|------------|
+| 1024        | 133.407 | 132.396 | 131.568 | 132.315 | 133.068 | 132.551  | 27.4     | 27.4       |
+| 2048        | 675.921 | 659.741 | 656.908 | 668.423 | 649.022 | 662.003  | 53.8     | 53.8       |
+| 4096        | 1499.47 | 1477.33 | 1539.31 | 1494.95 | 1513.51 | 1504.914 | 100.1    | 100.2      |
+| 8192        | 1666.13 | 1543.08 | 1649.85 | 1589.71 | 1664.27 | 1622.608 | 106.6    | 105.3      |
+| 16384       | 1384.18 | 1336.85 | 1478.87 | 1435.66 | 1427.27 | 1412.566 | 98.1     | 98.6       |
 
 ### Run 1 — Sample Output
 ```
@@ -44,14 +46,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
+Energy Draw: 25 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 211.373 W min 211.373 W max 211.373 W (1 samples)
-Temp: avg 28 C min 28 C max 28 C (1 samples)
+Power: avg 242.221 W min 242.221 W max 242.221 W (1 samples)
+Temp: avg 35 C min 35 C max 35 C (1 samples)
 Throttle: none
-Average Runtime: 16.2813 us
-Average Throughput: 131.899 TFLOP/s
+Average Runtime: 16.0973 us
+Average Throughput: 133.407 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -69,11 +71,11 @@ Power Limit: 1000 W
 Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 237.274 W min 237.274 W max 237.274 W (1 samples)
-Temp: avg 28 C min 28 C max 28 C (1 samples)
+Power: avg 254.953 W min 254.953 W max 254.953 W (1 samples)
+Temp: avg 35 C min 35 C max 35 C (1 samples)
 Throttle: none
-Average Runtime: 26.0608 us
-Average Throughput: 659.223 TFLOP/s
+Average Runtime: 25.417 us
+Average Throughput: 675.921 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -89,13 +91,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
-Power: avg 255.268 W min 255.268 W max 255.268 W (4 samples)
-Temp: avg 29 C min 29 C max 29 C (4 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (8 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (8 samples)
+Power: avg 269.855 W min 269.855 W max 269.855 W (8 samples)
+Temp: avg 36 C min 36 C max 36 C (8 samples)
 Throttle: none
-Average Runtime: 91.4534 us
-Average Throughput: 1502.83 TFLOP/s
+Average Runtime: 91.6582 us
+Average Throughput: 1499.47 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -110,14 +112,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (64 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (64 samples)
-Power: avg 364.81 W min 364.81 W max 364.81 W (64 samples)
-Temp: avg 31 C min 31 C max 31 C (64 samples)
+Energy Draw: 84 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (54 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (54 samples)
+Power: avg 373.882 W min 373.882 W max 373.882 W (54 samples)
+Temp: avg 38 C min 38 C max 38 C (54 samples)
 Throttle: none
-Average Runtime: 707.166 us
-Average Throughput: 1554.81 TFLOP/s
+Average Runtime: 659.918 us
+Average Throughput: 1666.13 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -132,14 +134,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 684 J
-SM Clock: avg 1443.13 MHz min 1170 MHz max 1965 MHz (584 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (584 samples)
-Power: avg 572.553 W min 369.467 W max 801.392 W (584 samples)
-Temp: avg 40.9486 C min 32 C max 44 C (584 samples)
+Energy Draw: 674 J
+SM Clock: avg 1407.4 MHz min 1147 MHz max 1965 MHz (635 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (635 samples)
+Power: avg 581.496 W min 377.43 W max 804.721 W (635 samples)
+Temp: avg 46.8866 C min 38 C max 51 C (635 samples)
 Throttle: SwPowerCap
-Average Runtime: 6369.7 us
-Average Throughput: 1380.93 TFLOP/s
+Average Runtime: 6354.71 us
+Average Throughput: 1384.18 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -159,14 +161,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 24 J
+Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 227.768 W min 227.768 W max 227.768 W (1 samples)
+Power: avg 221.229 W min 221.229 W max 221.229 W (1 samples)
 Temp: avg 34 C min 34 C max 34 C (1 samples)
 Throttle: none
-Average Runtime: 16.1395 us
-Average Throughput: 133.057 TFLOP/s
+Average Runtime: 16.2202 us
+Average Throughput: 132.396 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -182,13 +184,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 240.172 W min 240.172 W max 240.172 W (1 samples)
-Temp: avg 34 C min 34 C max 34 C (1 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (2 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (2 samples)
+Power: avg 250.86 W min 250.86 W max 250.86 W (2 samples)
+Temp: avg 34 C min 34 C max 34 C (2 samples)
 Throttle: none
-Average Runtime: 25.7027 us
-Average Throughput: 668.407 TFLOP/s
+Average Runtime: 26.0403 us
+Average Throughput: 659.741 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -204,13 +206,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (6 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (6 samples)
-Power: avg 252.372 W min 252.372 W max 252.372 W (6 samples)
-Temp: avg 36 C min 36 C max 36 C (6 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (7 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (7 samples)
+Power: avg 273.962 W min 273.962 W max 273.962 W (7 samples)
+Temp: avg 36 C min 36 C max 36 C (7 samples)
 Throttle: none
-Average Runtime: 90.2259 us
-Average Throughput: 1523.28 TFLOP/s
+Average Runtime: 93.032 us
+Average Throughput: 1477.33 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -225,14 +227,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (67 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (67 samples)
-Power: avg 353.457 W min 353.457 W max 353.457 W (67 samples)
-Temp: avg 37 C min 37 C max 37 C (67 samples)
+Energy Draw: 78 J
+SM Clock: avg 1786.99 MHz min 1582 MHz max 1965 MHz (71 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (71 samples)
+Power: avg 396.641 W min 383.794 W max 413.218 W (71 samples)
+Temp: avg 40.493 C min 37 C max 45 C (71 samples)
 Throttle: none
-Average Runtime: 683.994 us
-Average Throughput: 1607.49 TFLOP/s
+Average Runtime: 712.542 us
+Average Throughput: 1543.08 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -247,14 +249,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 607 J
-SM Clock: avg 1528.6 MHz min 1312 MHz max 1965 MHz (611 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (611 samples)
-Power: avg 544.369 W min 358.057 W max 745.673 W (611 samples)
-Temp: avg 47.5925 C min 38 C max 51 C (611 samples)
+Energy Draw: 769 J
+SM Clock: avg 1402.93 MHz min 1042 MHz max 1965 MHz (662 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (662 samples)
+Power: avg 599.364 W min 386.978 W max 841.781 W (662 samples)
+Temp: avg 47.2432 C min 39 C max 50 C (662 samples)
 Throttle: SwPowerCap
-Average Runtime: 6050.69 us
-Average Throughput: 1453.73 TFLOP/s
+Average Runtime: 6579.69 us
+Average Throughput: 1336.85 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -277,11 +279,11 @@ Power Limit: 1000 W
 Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 253.629 W min 253.629 W max 253.629 W (1 samples)
-Temp: avg 28 C min 28 C max 28 C (1 samples)
+Power: avg 202.598 W min 202.598 W max 202.598 W (1 samples)
+Temp: avg 33 C min 33 C max 33 C (1 samples)
 Throttle: none
-Average Runtime: 16.1584 us
-Average Throughput: 132.902 TFLOP/s
+Average Runtime: 16.3222 us
+Average Throughput: 131.568 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -299,11 +301,11 @@ Power Limit: 1000 W
 Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 255.534 W min 255.534 W max 255.534 W (1 samples)
-Temp: avg 28 C min 28 C max 28 C (1 samples)
+Power: avg 205.102 W min 205.102 W max 205.102 W (1 samples)
+Temp: avg 33 C min 33 C max 33 C (1 samples)
 Throttle: none
-Average Runtime: 26.1837 us
-Average Throughput: 656.129 TFLOP/s
+Average Runtime: 26.1526 us
+Average Throughput: 656.908 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -319,13 +321,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (2 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (2 samples)
-Power: avg 265.573 W min 265.573 W max 265.573 W (2 samples)
-Temp: avg 29 C min 29 C max 29 C (2 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
+Power: avg 219.793 W min 219.793 W max 219.793 W (4 samples)
+Temp: avg 34 C min 34 C max 34 C (4 samples)
 Throttle: none
-Average Runtime: 92.4262 us
-Average Throughput: 1487.01 TFLOP/s
+Average Runtime: 89.2861 us
+Average Throughput: 1539.31 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -340,14 +342,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 52 J
-SM Clock: avg 1951.06 MHz min 1807 MHz max 1965 MHz (34 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (34 samples)
-Power: avg 378.467 W min 374.987 W max 434.15 W (34 samples)
-Temp: avg 31.2059 C min 31 C max 38 C (34 samples)
+Energy Draw: 88 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (46 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (46 samples)
+Power: avg 308.337 W min 308.337 W max 308.337 W (46 samples)
+Temp: avg 35 C min 35 C max 35 C (46 samples)
 Throttle: none
-Average Runtime: 700.899 us
-Average Throughput: 1568.72 TFLOP/s
+Average Runtime: 666.431 us
+Average Throughput: 1649.85 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -362,14 +364,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 695 J
-SM Clock: avg 1397.6 MHz min 1267 MHz max 1965 MHz (624 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (624 samples)
-Power: avg 577.198 W min 380.794 W max 779.171 W (624 samples)
-Temp: avg 40.7724 C min 32 C max 44 C (624 samples)
+Energy Draw: 654 J
+SM Clock: avg 1480.91 MHz min 1237 MHz max 1965 MHz (485 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (485 samples)
+Power: avg 528.832 W min 325.786 W max 708.045 W (485 samples)
+Temp: avg 45.7175 C min 36 C max 49 C (485 samples)
 Throttle: SwPowerCap
-Average Runtime: 6275.57 us
-Average Throughput: 1401.64 TFLOP/s
+Average Runtime: 5947.85 us
+Average Throughput: 1478.87 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -377,7 +379,6 @@ err mean:  5.45384e-05
 err max:           0.5
 rel mean:  7.39484e-05
 rel max:      0.323308
-
 
 ```
 
@@ -392,11 +393,11 @@ Power Limit: 1000 W
 Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 250.438 W min 250.438 W max 250.438 W (1 samples)
+Power: avg 242.2 W min 242.2 W max 242.2 W (1 samples)
 Temp: avg 31 C min 31 C max 31 C (1 samples)
 Throttle: none
-Average Runtime: 16.1379 us
-Average Throughput: 133.071 TFLOP/s
+Average Runtime: 16.2301 us
+Average Throughput: 132.315 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -414,11 +415,11 @@ Power Limit: 1000 W
 Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 252.436 W min 252.436 W max 252.436 W (1 samples)
+Power: avg 242.03 W min 242.03 W max 242.03 W (1 samples)
 Temp: avg 31 C min 31 C max 31 C (1 samples)
 Throttle: none
-Average Runtime: 25.9888 us
-Average Throughput: 661.049 TFLOP/s
+Average Runtime: 25.7021 us
+Average Throughput: 668.423 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -434,13 +435,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 265.58 W min 265.58 W max 265.58 W (1 samples)
-Temp: avg 32 C min 32 C max 32 C (1 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
+Power: avg 258.542 W min 258.542 W max 258.542 W (4 samples)
+Temp: avg 33 C min 33 C max 33 C (4 samples)
 Throttle: none
-Average Runtime: 91.5354 us
-Average Throughput: 1501.48 TFLOP/s
+Average Runtime: 91.9354 us
+Average Throughput: 1494.95 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -455,14 +456,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 39 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (55 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (55 samples)
-Power: avg 358.046 W min 358.046 W max 358.046 W (55 samples)
-Temp: avg 33 C min 33 C max 33 C (55 samples)
+Energy Draw: 0 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (53 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (53 samples)
+Power: avg 374.441 W min 361.198 W max 380.695 W (53 samples)
+Temp: avg 34 C min 34 C max 34 C (53 samples)
 Throttle: none
-Average Runtime: 668.262 us
-Average Throughput: 1645.33 TFLOP/s
+Average Runtime: 691.645 us
+Average Throughput: 1589.71 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -477,14 +478,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 701 J
-SM Clock: avg 1384.11 MHz min 1155 MHz max 1965 MHz (587 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (587 samples)
-Power: avg 570.961 W min 372.437 W max 788.762 W (587 samples)
-Temp: avg 42.2794 C min 35 C max 46 C (587 samples)
+Energy Draw: 604 J
+SM Clock: avg 1439.45 MHz min 1290 MHz max 1965 MHz (428 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (428 samples)
+Power: avg 555.89 W min 363.388 W max 766.39 W (428 samples)
+Temp: avg 43.9182 C min 35 C max 47 C (428 samples)
 Throttle: SwPowerCap
-Average Runtime: 6464.86 us
-Average Throughput: 1360.6 TFLOP/s
+Average Runtime: 6126.86 us
+Average Throughput: 1435.66 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -507,11 +508,11 @@ Power Limit: 1000 W
 Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 249.198 W min 249.198 W max 249.198 W (1 samples)
-Temp: avg 33 C min 33 C max 33 C (1 samples)
+Power: avg 224.11 W min 224.11 W max 224.11 W (1 samples)
+Temp: avg 29 C min 29 C max 29 C (1 samples)
 Throttle: none
-Average Runtime: 16.2611 us
-Average Throughput: 132.062 TFLOP/s
+Average Runtime: 16.1382 us
+Average Throughput: 133.068 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -529,11 +530,11 @@ Power Limit: 1000 W
 Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 252.249 W min 252.249 W max 252.249 W (1 samples)
-Temp: avg 33 C min 33 C max 33 C (1 samples)
+Power: avg 245.265 W min 245.265 W max 245.265 W (1 samples)
+Temp: avg 29 C min 29 C max 29 C (1 samples)
 Throttle: none
-Average Runtime: 26.112 us
-Average Throughput: 657.93 TFLOP/s
+Average Runtime: 26.4704 us
+Average Throughput: 649.022 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -549,13 +550,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
-Power: avg 264.544 W min 264.544 W max 264.544 W (4 samples)
-Temp: avg 35 C min 35 C max 35 C (4 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (9 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (9 samples)
+Power: avg 257.588 W min 252.314 W max 261.807 W (9 samples)
+Temp: avg 29.4444 C min 29 C max 30 C (9 samples)
 Throttle: none
-Average Runtime: 92.3238 us
-Average Throughput: 1488.66 TFLOP/s
+Average Runtime: 90.8083 us
+Average Throughput: 1513.51 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -570,14 +571,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (56 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (56 samples)
-Power: avg 363.906 W min 363.906 W max 363.906 W (56 samples)
-Temp: avg 36 C min 36 C max 36 C (56 samples)
+Energy Draw: 37 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (41 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (41 samples)
+Power: avg 360.294 W min 360.294 W max 360.294 W (41 samples)
+Temp: avg 31 C min 31 C max 31 C (41 samples)
 Throttle: none
-Average Runtime: 714.488 us
-Average Throughput: 1538.88 TFLOP/s
+Average Runtime: 660.655 us
+Average Throughput: 1664.27 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -592,14 +593,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 778 J
-SM Clock: avg 1257.8 MHz min 1087 MHz max 1965 MHz (689 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (689 samples)
-Power: avg 589.414 W min 377.456 W max 840.385 W (689 samples)
-Temp: avg 46.4412 C min 37 C max 49 C (689 samples)
+Energy Draw: 677 J
+SM Clock: avg 1480.09 MHz min 1237 MHz max 1965 MHz (628 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (628 samples)
+Power: avg 575.863 W min 374.356 W max 763.301 W (628 samples)
+Temp: avg 42.0971 C min 34 C max 45 C (628 samples)
 Throttle: SwPowerCap
-Average Runtime: 6808.09 us
-Average Throughput: 1292.01 TFLOP/s
+Average Runtime: 6162.87 us
+Average Throughput: 1427.27 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -616,13 +617,13 @@ rel max:      0.323308
 
 Averaged over 5 runs (`make bench`), 500 warmup iterations, uniform distribution [-1, 1].
 
-| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      |
-|-------------|---------|---------|---------|---------|---------|----------|
-| 1024        | 132.312 | 132.807 | 132.650 | 132.984 | 133.153 | 132.781  |
-| 2048        | 668.091 | 671.895 | 670.820 | 670.820 | 674.063 | 671.138  |
-| 4096        | 1360.13 | 1486.34 | 1440.06 | 1412.35 | 1330.33 | 1405.842 |
-| 8192        | 1433.93 | 1490.67 | 1496.90 | 1421.55 | 1372.76 | 1443.162 |
-| 16384       | 1280.06 | 1425.58 | 1444.62 | 1381.09 | 1277.44 | 1361.758 |
+| Matrix Size | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Avg      | % cuBLAS | % cuBLASLt |
+|-------------|---------|---------|---------|---------|---------|----------|----------|------------|
+| 1024        | 132.480 | 132.970 | 132.652 | 132.815 | 132.480 | 132.679  | 27.2     | 27.2       |
+| 2048        | 670.820 | 676.782 | 670.276 | 672.973 | 670.820 | 672.334  | 53.2     | 53.8       |
+| 4096        | 1410.59 | 1375.33 | 1438.70 | 1364.14 | 1300.94 | 1377.940 | 100.6    | 102.6      |
+| 8192        | 1419.49 | 1442.35 | 1456.47 | 1417.50 | 1318.11 | 1410.784 | 104.1    | 104.2      |
+| 16384       | 1329.68 | 1474.05 | 1318.16 | 1390.71 | 1320.75 | 1366.670 | 98.2     | 97.5       |
 
 ### Run 1 — Sample Output
 ```
@@ -633,13 +634,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 258.098 W min 258.098 W max 258.098 W (1 samples)
-Temp: avg 49 C min 49 C max 49 C (1 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
+Power: avg 224.028 W min 224.028 W max 224.028 W (3 samples)
+Temp: avg 28 C min 28 C max 28 C (3 samples)
 Throttle: none
-Average Runtime: 16.2304 us
-Average Throughput: 132.312 TFLOP/s
+Average Runtime: 16.2099 us
+Average Throughput: 132.48 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -655,13 +656,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 262.697 W min 262.697 W max 262.697 W (1 samples)
-Temp: avg 49 C min 49 C max 49 C (1 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (11 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (11 samples)
+Power: avg 250.489 W min 250.489 W max 250.489 W (11 samples)
+Temp: avg 28 C min 28 C max 28 C (11 samples)
 Throttle: none
-Average Runtime: 25.7149 us
-Average Throughput: 668.091 TFLOP/s
+Average Runtime: 25.6102 us
+Average Throughput: 670.82 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -676,14 +677,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (34 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (34 samples)
-Power: avg 283.216 W min 283.216 W max 283.216 W (34 samples)
-Temp: avg 50 C min 50 C max 50 C (34 samples)
+Energy Draw: 66 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (46 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (46 samples)
+Power: avg 272.698 W min 270.629 W max 318.205 W (46 samples)
+Temp: avg 29.1957 C min 29 C max 38 C (46 samples)
 Throttle: none
-Average Runtime: 101.049 us
-Average Throughput: 1360.13 TFLOP/s
+Average Runtime: 97.4339 us
+Average Throughput: 1410.59 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -698,14 +699,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 398 J
-SM Clock: avg 1445 MHz min 1365 MHz max 1965 MHz (400 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (400 samples)
-Power: avg 505.575 W min 382.609 W max 627.822 W (400 samples)
-Temp: avg 59.215 C min 52 C max 63 C (400 samples)
+Energy Draw: 405 J
+SM Clock: avg 1485.95 MHz min 1380 MHz max 1965 MHz (416 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (416 samples)
+Power: avg 501.387 W min 375.022 W max 634.171 W (416 samples)
+Temp: avg 38.8197 C min 31 C max 42 C (416 samples)
 Throttle: SwPowerCap
-Average Runtime: 766.781 us
-Average Throughput: 1433.93 TFLOP/s
+Average Runtime: 774.584 us
+Average Throughput: 1419.49 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -720,14 +721,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 3968 J
-SM Clock: avg 1178.57 MHz min 997 MHz max 1965 MHz (3715 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3715 samples)
-Power: avg 914.464 W min 341.545 W max 1007.25 W (3715 samples)
-Temp: avg 66.4891 C min 51 C max 70 C (3715 samples)
+Energy Draw: 3946 J
+SM Clock: avg 1253.84 MHz min 1087 MHz max 1965 MHz (3688 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3688 samples)
+Power: avg 911.604 W min 377.055 W max 1019 W (3688 samples)
+Temp: avg 44.7413 C min 32 C max 47 C (3688 samples)
 Throttle: SwPowerCap
-Average Runtime: 6871.63 us
-Average Throughput: 1280.06 TFLOP/s
+Average Runtime: 6615.19 us
+Average Throughput: 1329.68 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -735,7 +736,6 @@ err mean:  5.45384e-05
 err max:           0.5
 rel mean:  7.39484e-05
 rel max:      0.323308
-
 
 ```
 
@@ -747,14 +747,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (3 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3 samples)
-Power: avg 222.044 W min 222.044 W max 222.044 W (3 samples)
-Temp: avg 35 C min 35 C max 35 C (3 samples)
+Energy Draw: 20 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+Power: avg 180.77 W min 180.77 W max 180.77 W (1 samples)
+Temp: avg 32 C min 32 C max 32 C (1 samples)
 Throttle: none
-Average Runtime: 16.1699 us
-Average Throughput: 132.807 TFLOP/s
+Average Runtime: 16.1501 us
+Average Throughput: 132.97 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -770,13 +770,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (10 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (10 samples)
-Power: avg 240.494 W min 240.494 W max 240.494 W (10 samples)
-Temp: avg 35 C min 35 C max 35 C (10 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
+Power: avg 198.787 W min 198.787 W max 198.787 W (1 samples)
+Temp: avg 33 C min 33 C max 33 C (1 samples)
 Throttle: none
-Average Runtime: 25.5693 us
-Average Throughput: 671.895 TFLOP/s
+Average Runtime: 25.3846 us
+Average Throughput: 676.782 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -791,14 +791,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 40 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (45 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (45 samples)
-Power: avg 261.507 W min 261.507 W max 261.507 W (45 samples)
-Temp: avg 36 C min 36 C max 36 C (45 samples)
+Energy Draw: 0 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (36 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (36 samples)
+Power: avg 222.719 W min 222.719 W max 222.719 W (36 samples)
+Temp: avg 33 C min 33 C max 33 C (36 samples)
 Throttle: none
-Average Runtime: 92.4682 us
-Average Throughput: 1486.34 TFLOP/s
+Average Runtime: 99.9318 us
+Average Throughput: 1375.33 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -813,14 +813,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 387 J
-SM Clock: avg 1550.33 MHz min 1380 MHz max 1965 MHz (384 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (384 samples)
-Power: avg 475.733 W min 352.43 W max 632.323 W (384 samples)
-Temp: avg 44.3438 C min 38 C max 49 C (384 samples)
+Energy Draw: 473 J
+SM Clock: avg 1590.49 MHz min 1425 MHz max 1965 MHz (330 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (330 samples)
+Power: avg 444.344 W min 315.859 W max 620.408 W (330 samples)
+Temp: avg 44.2333 C min 35 C max 48 C (330 samples)
 Throttle: SwPowerCap
-Average Runtime: 737.597 us
-Average Throughput: 1490.67 TFLOP/s
+Average Runtime: 762.308 us
+Average Throughput: 1442.35 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -835,14 +835,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 3656 J
-SM Clock: avg 1347.27 MHz min 1260 MHz max 1965 MHz (3437 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3437 samples)
-Power: avg 902.735 W min 356.321 W max 1019.15 W (3437 samples)
-Temp: avg 52.0419 C min 39 C max 54 C (3437 samples)
+Energy Draw: 3552 J
+SM Clock: avg 1409.46 MHz min 1357 MHz max 1965 MHz (2773 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (2773 samples)
+Power: avg 893.505 W min 324.083 W max 1020.34 W (2773 samples)
+Temp: avg 50.8435 C min 37 C max 53 C (2773 samples)
 Throttle: SwPowerCap
-Average Runtime: 6170.2 us
-Average Throughput: 1425.58 TFLOP/s
+Average Runtime: 5967.28 us
+Average Throughput: 1474.05 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -850,7 +850,6 @@ err mean:  5.45384e-05
 err max:           0.5
 rel mean:  7.39484e-05
 rel max:      0.323308
-
 
 ```
 
@@ -862,14 +861,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
+Energy Draw: 24 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 201.041 W min 201.041 W max 201.041 W (1 samples)
-Temp: avg 37 C min 37 C max 37 C (1 samples)
+Power: avg 209.805 W min 209.805 W max 209.805 W (1 samples)
+Temp: avg 34 C min 34 C max 34 C (1 samples)
 Throttle: none
-Average Runtime: 16.1891 us
-Average Throughput: 132.65 TFLOP/s
+Average Runtime: 16.1888 us
+Average Throughput: 132.652 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -885,13 +884,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 202.123 W min 202.123 W max 202.123 W (1 samples)
-Temp: avg 37 C min 37 C max 37 C (1 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (2 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (2 samples)
+Power: avg 247.225 W min 247.225 W max 247.225 W (2 samples)
+Temp: avg 34 C min 34 C max 34 C (2 samples)
 Throttle: none
-Average Runtime: 25.6102 us
-Average Throughput: 670.82 TFLOP/s
+Average Runtime: 25.631 us
+Average Throughput: 670.276 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -906,14 +905,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 26 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (6 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (6 samples)
-Power: avg 225.423 W min 225.423 W max 225.423 W (6 samples)
-Temp: avg 38 C min 38 C max 38 C (6 samples)
+Energy Draw: 45 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (43 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (43 samples)
+Power: avg 272.215 W min 264.032 W max 289.166 W (43 samples)
+Temp: avg 35.6047 C min 35 C max 37 C (43 samples)
 Throttle: none
-Average Runtime: 95.4397 us
-Average Throughput: 1440.06 TFLOP/s
+Average Runtime: 95.5299 us
+Average Throughput: 1438.7 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -928,14 +927,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 397 J
-SM Clock: avg 1599.82 MHz min 1455 MHz max 1965 MHz (377 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (377 samples)
-Power: avg 449.785 W min 324.595 W max 562.456 W (377 samples)
-Temp: avg 47.2175 C min 39 C max 52 C (377 samples)
+Energy Draw: 482 J
+SM Clock: avg 1580.7 MHz min 1387 MHz max 1965 MHz (406 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (406 samples)
+Power: avg 490.626 W min 368.043 W max 604.196 W (406 samples)
+Temp: avg 44.67 C min 37 C max 48 C (406 samples)
 Throttle: SwPowerCap
-Average Runtime: 734.527 us
-Average Throughput: 1496.9 TFLOP/s
+Average Runtime: 754.913 us
+Average Throughput: 1456.47 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -950,14 +949,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 3557 J
-SM Clock: avg 1374.73 MHz min 1282 MHz max 1965 MHz (3382 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3382 samples)
-Power: avg 900.063 W min 327.406 W max 1014.83 W (3382 samples)
-Temp: avg 55.4914 C min 40 C max 58 C (3382 samples)
+Energy Draw: 3776 J
+SM Clock: avg 1306.55 MHz min 1215 MHz max 1965 MHz (3529 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3529 samples)
+Power: avg 906.966 W min 368.97 W max 1014.82 W (3529 samples)
+Temp: avg 50.5248 C min 38 C max 53 C (3529 samples)
 Throttle: SwPowerCap
-Average Runtime: 6088.87 us
-Average Throughput: 1444.62 TFLOP/s
+Average Runtime: 6673.02 us
+Average Throughput: 1318.16 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -965,7 +964,6 @@ err mean:  5.45384e-05
 err max:           0.5
 rel mean:  7.39484e-05
 rel max:      0.323308
-
 
 ```
 
@@ -977,14 +975,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
+Energy Draw: 26 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 232.178 W min 232.178 W max 232.178 W (1 samples)
-Temp: avg 28 C min 28 C max 28 C (1 samples)
+Power: avg 256.22 W min 256.22 W max 256.22 W (1 samples)
+Temp: avg 36 C min 36 C max 36 C (1 samples)
 Throttle: none
-Average Runtime: 16.1485 us
-Average Throughput: 132.984 TFLOP/s
+Average Runtime: 16.169 us
+Average Throughput: 132.815 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -999,14 +997,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 29 J
+Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (1 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (1 samples)
-Power: avg 254.332 W min 254.332 W max 254.332 W (1 samples)
-Temp: avg 29 C min 29 C max 29 C (1 samples)
+Power: avg 259.343 W min 259.343 W max 259.343 W (1 samples)
+Temp: avg 36 C min 36 C max 36 C (1 samples)
 Throttle: none
-Average Runtime: 25.6102 us
-Average Throughput: 670.82 TFLOP/s
+Average Runtime: 25.5283 us
+Average Throughput: 672.973 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -1021,14 +1019,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 64 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (23 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (23 samples)
-Power: avg 277.041 W min 277.041 W max 277.041 W (23 samples)
-Temp: avg 29 C min 29 C max 29 C (23 samples)
+Energy Draw: 62 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (4 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (4 samples)
+Power: avg 298.226 W min 279.807 W max 304.366 W (4 samples)
+Temp: avg 40.25 C min 38 C max 41 C (4 samples)
 Throttle: none
-Average Runtime: 97.312 us
-Average Throughput: 1412.35 TFLOP/s
+Average Runtime: 100.752 us
+Average Throughput: 1364.14 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -1043,14 +1041,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 453 J
-SM Clock: avg 1422.29 MHz min 1365 MHz max 1965 MHz (404 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (404 samples)
-Power: avg 495.273 W min 374.695 W max 603.421 W (404 samples)
-Temp: avg 40.3094 C min 31 C max 43 C (404 samples)
+Energy Draw: 474 J
+SM Clock: avg 1486.5 MHz min 1357 MHz max 1965 MHz (366 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (366 samples)
+Power: avg 510.001 W min 382.137 W max 653.586 W (366 samples)
+Temp: avg 46.459 C min 38 C max 50 C (366 samples)
 Throttle: SwPowerCap
-Average Runtime: 773.458 us
-Average Throughput: 1421.55 TFLOP/s
+Average Runtime: 775.67 us
+Average Throughput: 1417.5 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -1065,14 +1063,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 3799 J
-SM Clock: avg 1317.83 MHz min 1237 MHz max 1965 MHz (3539 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3539 samples)
-Power: avg 914.941 W min 379.912 W max 1012.73 W (3539 samples)
-Temp: avg 45.3586 C min 32 C max 47 C (3539 samples)
+Energy Draw: 3751 J
+SM Clock: avg 1325.16 MHz min 1170 MHz max 1965 MHz (3512 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3512 samples)
+Power: avg 913.436 W min 381.695 W max 1019.38 W (3512 samples)
+Temp: avg 52.154 C min 39 C max 54 C (3512 samples)
 Throttle: SwPowerCap
-Average Runtime: 6368.96 us
-Average Throughput: 1381.09 TFLOP/s
+Average Runtime: 6324.9 us
+Average Throughput: 1390.71 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -1092,14 +1090,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 26 J
+Energy Draw: 0 J
 SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (2 samples)
 Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (2 samples)
-Power: avg 217.576 W min 217.576 W max 217.576 W (2 samples)
-Temp: avg 31 C min 31 C max 31 C (2 samples)
+Power: avg 213.785 W min 213.785 W max 213.785 W (2 samples)
+Temp: avg 30 C min 30 C max 30 C (2 samples)
 Throttle: none
-Average Runtime: 16.128 us
-Average Throughput: 133.153 TFLOP/s
+Average Runtime: 16.2099 us
+Average Throughput: 132.48 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.100724
 abs max:         6.875
@@ -1115,13 +1113,13 @@ Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
 Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (10 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (10 samples)
-Power: avg 256.265 W min 256.265 W max 256.265 W (10 samples)
-Temp: avg 32 C min 32 C max 32 C (10 samples)
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (6 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (6 samples)
+Power: avg 252.597 W min 252.597 W max 252.597 W (6 samples)
+Temp: avg 30 C min 30 C max 30 C (6 samples)
 Throttle: none
-Average Runtime: 25.487 us
-Average Throughput: 674.063 TFLOP/s
+Average Runtime: 25.6102 us
+Average Throughput: 670.82 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.203381
 abs max:         12.75
@@ -1136,14 +1134,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 0 J
-SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (49 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (49 samples)
-Power: avg 287.309 W min 275.118 W max 314.941 W (49 samples)
-Temp: avg 33 C min 33 C max 33 C (49 samples)
+Energy Draw: 72 J
+SM Clock: avg 1965 MHz min 1965 MHz max 1965 MHz (52 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (52 samples)
+Power: avg 270.876 W min 270.876 W max 270.876 W (52 samples)
+Temp: avg 31 C min 31 C max 31 C (52 samples)
 Throttle: none
-Average Runtime: 103.312 us
-Average Throughput: 1330.33 TFLOP/s
+Average Runtime: 105.646 us
+Average Throughput: 1300.94 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.407181
 abs max:          33.5
@@ -1158,14 +1156,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 466 J
-SM Clock: avg 1502.24 MHz min 1222 MHz max 1965 MHz (443 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (443 samples)
-Power: avg 512.191 W min 378.7 W max 681.703 W (443 samples)
-Temp: avg 41.1354 C min 34 C max 45 C (443 samples)
+Energy Draw: 477 J
+SM Clock: avg 1532.31 MHz min 1245 MHz max 1965 MHz (435 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (435 samples)
+Power: avg 500.831 W min 372.586 W max 630.722 W (435 samples)
+Temp: avg 40.2644 C min 33 C max 44 C (435 samples)
 Throttle: SwPowerCap
-Average Runtime: 800.952 us
-Average Throughput: 1372.76 TFLOP/s
+Average Runtime: 834.161 us
+Average Throughput: 1318.11 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:     0.813209
 abs max:            90
@@ -1180,14 +1178,14 @@ Initialized device memory
 Computed reference GEMM + RMSNorm Scale + SwiGLU on device
 Pstate: P0
 Power Limit: 1000 W
-Energy Draw: 4048 J
-SM Clock: avg 1158.67 MHz min 1050 MHz max 1965 MHz (3857 samples)
-Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3857 samples)
-Power: avg 913.778 W min 380.929 W max 1012.33 W (3857 samples)
-Temp: avg 48.2357 C min 36 C max 50 C (3857 samples)
+Energy Draw: 3979 J
+SM Clock: avg 1173.31 MHz min 1110 MHz max 1965 MHz (3716 samples)
+Mem Clock: avg 3996 MHz min 3996 MHz max 3996 MHz (3716 samples)
+Power: avg 916.726 W min 381.723 W max 1011.86 W (3716 samples)
+Temp: avg 46.0616 C min 34 C max 48 C (3716 samples)
 Throttle: SwPowerCap
-Average Runtime: 6885.7 us
-Average Throughput: 1277.44 TFLOP/s
+Average Runtime: 6659.91 us
+Average Throughput: 1320.75 TFLOP/s
 Check Correctness: GEMM + RMSNorm Scale + SwiGLU
 abs mean:      1.62045
 abs max:           154
@@ -1195,6 +1193,5 @@ err mean:  5.45384e-05
 err max:           0.5
 rel mean:  7.39484e-05
 rel max:      0.323308
-
 
 ```
