@@ -63,6 +63,107 @@ namespace bench::linalg {
     CHECK_CUDA(cudaGetLastError());
   }
 
+    template<typename T_a, typename T_b, typename T_out>
+  __global__ void ewise_mul_kernel(T_a const* A, T_b const* B, T_out* D, uint32_t M, uint32_t N) {
+    const uint32_t row = blockIdx.y * blockDim.y + threadIdx.y;
+    const uint32_t col = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (row < M && col < N) {
+      const float a = to_float<T_a>(A[row * N + col]);
+      const float b = to_float<T_b>(B[row * N + col]);
+      D[row * N + col] = from_float<T_out>(a * b);
+    }
+  }
+
+  template<typename T_a, typename T_b, typename T_out>
+  __host__ void ewise_mul(T_a const* A, T_b const* B, T_out* D, uint32_t M, uint32_t N) {
+    static_assert(std::is_same_v<T_a, __nv_bfloat16> || std::is_same_v<T_a, float>);
+    static_assert(std::is_same_v<T_b, __nv_bfloat16> || std::is_same_v<T_b, float>);
+    static_assert(std::is_same_v<T_out, __nv_bfloat16> || std::is_same_v<T_out, float>);
+
+    dim3 block(16, 16);
+    dim3 grid((N + block.x - 1) / block.x, (M + block.y - 1) / block.y);
+    ewise_mul_kernel<T_a, T_b, T_out><<<grid, block>>>(A, B, D, M, N);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
+  template<typename T_in, typename T_out>
+  __global__ void row_scale_kernel(T_in const* A, T_out* D, float const* scale, uint32_t M, uint32_t N) {
+    const uint32_t row = blockIdx.y * blockDim.y + threadIdx.y;
+    const uint32_t col = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (row < M && col < N) {
+      const float a = to_float<T_in>(A[row * N + col]);
+      const float s = scale[row];
+      D[row * N + col] = from_float<T_out>(a * s);
+    }
+  }
+
+  template<typename T_in, typename T_out>
+  __host__ void row_scale(T_in const* A, T_out* D, float const* scale, uint32_t M, uint32_t N) {
+    static_assert(std::is_same_v<T_in, __nv_bfloat16> || std::is_same_v<T_in, float>);
+    static_assert(std::is_same_v<T_out, __nv_bfloat16> || std::is_same_v<T_out, float>);
+
+    dim3 block(16, 16);
+    dim3 grid((N + block.x - 1) / block.x, (M + block.y - 1) / block.y);
+    row_scale_kernel<T_in, T_out><<<grid, block>>>(A, D, scale, M, N);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
+  template<typename T_in, typename T_out>
+  __global__ void swiglu_kernel(T_in const* A, T_out* D, uint32_t M, uint32_t N_in, uint32_t N_out) {
+    const uint32_t row = blockIdx.y * blockDim.y + threadIdx.y;
+    const uint32_t col = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (row < M && col < N_out) {
+      const float a = to_float<T_in>(A[row * N_in + (col * 2)]);
+      const float b = to_float<T_in>(A[row * N_in + (col * 2 + 1)]);
+      const float c = a / (1.0f + __expf(-a));
+
+      D[row * N_out + col] = from_float<T_out>(b * c);
+    }
+  }
+
+  template<typename T_in, typename T_out>
+  __host__ void swiglu(T_in const* A, T_out* D, uint32_t M, uint32_t N_in, uint32_t N_out) {
+    static_assert(std::is_same_v<T_in, __nv_bfloat16> || std::is_same_v<T_in, float>);
+    static_assert(std::is_same_v<T_out, __nv_bfloat16> || std::is_same_v<T_out, float>);
+    assert(N_in % 2 == 0);
+    assert(N_in / 2 == N_out);
+
+    dim3 block(16, 16);
+    dim3 grid((N_out + block.x - 1) / block.x, (M + block.y - 1) / block.y);
+    swiglu_kernel<<<grid, block>>>(A, D, M, N_in, N_out);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
+  template<typename T_in, typename T_out, uint32_t HEAD_DIM>
+  __global__ void rope_kernel(T_in const* A, T_out* D, float const* theta, uint32_t M, uint32_t N) {
+    const uint32_t row = blockIdx.y * blockDim.y + threadIdx.y;
+    const uint32_t col = blockIdx.x * blockDim.x * 2 + threadIdx.x * 2;
+
+    if (row < M && col < N) {
+      const uint32_t theta_idx = (col % HEAD_DIM) >> 1;
+      const float a = to_float<T_in>(A[row * N + col]);
+      const float b = to_float<T_in>(A[row * N + col + 1]);
+      float s, c;
+      __sincosf(theta[theta_idx] * row, &s, &c);
+      D[row * N + col] = from_float<T_out>(a * c - b * s);
+      D[row * N + col + 1] = from_float<T_out>(a * s + b * c);
+    }
+  }
+
+  template<typename T_in, typename T_out, uint32_t HEAD_DIM>
+  __host__ void rope(T_in const* A, T_out* D, float const* theta, uint32_t M, uint32_t N) {
+    static_assert(std::is_same_v<T_in, __nv_bfloat16> || std::is_same_v<T_in, float>);
+    static_assert(std::is_same_v<T_out, __nv_bfloat16> || std::is_same_v<T_out, float>);
+
+    dim3 block(16, 16);
+    dim3 grid((N + (2 * block.x) - 1) / (2 * block.x), (M + block.y - 1) / block.y);
+    rope_kernel<T_in, T_out, HEAD_DIM><<<grid, block>>>(A, D, theta, M, N);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
   template<typename T_in, typename T_out, uint32_t BM, uint32_t BN>
   __global__ void partial_rms_norm_kernel(T_in const* A, T_out* D, uint32_t M, uint32_t N, float const* gamma, float* rms) {
     assert(N % BN == 0);
@@ -118,6 +219,13 @@ namespace bench::linalg {
     dim3 grid(1, (M + block.y - 1) / block.y);
     partial_rms_norm_kernel<T_in, T_out, BM, BN><<<grid, block>>>(A, D, M, N, gamma, rms);
     CHECK_CUDA(cudaGetLastError());
+  }
+
+  template<float BASE, uint32_t HEAD_DIM>
+  __host__ void compute_rope_theta(float* theta) {
+    for (int i = 0; i < HEAD_DIM >> 1; i++) {
+      theta[i] = powf(BASE, -2.0f * float(i) / float(HEAD_DIM));
+    }
   }
 
   namespace nvfp4 {
