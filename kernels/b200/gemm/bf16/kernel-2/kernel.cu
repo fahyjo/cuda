@@ -460,9 +460,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
         asm volatile("tcgen05.wait::ld.sync.aligned;\n");
 
         // f32 -> bf16
+        const uint32_t idx = n * (CONFIG::BN >> 2);
         #pragma unroll
         for (int iter_pack = 0; iter_pack < CONFIG::BN >> 2; iter_pack++) {
-          const uint32_t idx = n * (CONFIG::BN >> 2);
           nv_bfloat162 packed = __float22bfloat162_rn({mma[iter_pack * 2], mma[iter_pack * 2 + 1]});
           mma_bf16[idx + iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
         }
@@ -484,6 +484,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         const uint32_t warp_base_addr = store_buf_base_addr + (store_warp_id * 32 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
         const uint32_t swizzle_base_addr = warp_base_addr + ((lane_id >> 3) * 8 * CONFIG::STORE_PIPE_BUFFER_WIDTH);
 
+        // wait until there is at least one open store pipe buffer
         asm volatile("cp.async.bulk.wait_group.read %0;\n" :: "n"(CONFIG::STORE_PIPE_DEPTH - 1) : "memory");
         asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
@@ -619,12 +620,16 @@ __global__ void kernel(const __grid_constant__ globals g) {
       // }
     }
 
-    // deallocate tmem
-    if (warp_id == 4) {
+    // guarantee store warpgroup 0 and store warpgroup 1 are finished with tmem
+    asm volatile("bar.sync %0, %1;\n" :: "r"(3), "n"(2 * WARPGROUP_SIZE) : "memory");
+
+    if (store_warpgroup_id == 0 && store_warp_id == 0) {
+      // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
       if (elect_thread()) {
         asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
       }
 
+      // deallocate tmem
       mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
       asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "r"(CONFIG::BN * 2));
     }
