@@ -233,7 +233,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
 
     // initialize tmem dealloc mbarrier
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "r"(2));
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "r"(1));
 
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
@@ -553,15 +553,16 @@ __global__ void kernel(const __grid_constant__ globals g) {
       bitfield ^= 0x1;
     }
 
-    // cta 0 and cta 1 execute mbarrier arrive operation on peer cta tmem dealloc mbarrier
-    if (store_warp_id == 0) {
+    // guarantee store warpgroup 0 and store warpgroup 1 are finished with tmem
+    asm volatile("bar.sync %0, %1;\n" :: "r"(3), "n"(2 * WARPGROUP_SIZE) : "memory");
+
+    if (store_warpgroup_id == 0 && store_warp_id == 0) {
+      // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
       if (elect_thread()) {
         asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
       }
-    }
 
-    // cta 0 and cta 1 deallocate tmem
-    if (store_warpgroup_id == 0 && store_warp_id == 0) {
+      // deallocate tmem
       mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
       asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "r"(CONFIG::BN * 2));
     }
