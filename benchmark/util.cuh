@@ -110,6 +110,9 @@ namespace bench::util {
 
     double abs_sum = 0.0, abs_max = 0.0;
     double err_sum = 0.0, err_max = 0.0;
+    double rel_sum = 0.0, rel_max = 0.0;
+    uint64_t rel_count = 0;
+    constexpr float rel_floor = 1e-3f;
 
     for (size_t i = 0; i < count; i++) {
       float val = to_float<T>(h[i]);
@@ -120,6 +123,15 @@ namespace bench::util {
       abs_max = std::max(abs_max, (double)std::abs(val));
       err_sum += err;
       err_max = std::max(err_max, (double)err);
+
+      if (std::abs(ref) > rel_floor) {
+        double rel = err / std::abs(ref);
+        if (rel > rel_max) {
+          rel_max = rel;
+        }
+        rel_sum += rel;
+        rel_count++;
+      }
     }
     
     double abs_mean = abs_sum / count;
@@ -129,6 +141,8 @@ namespace bench::util {
     std::cout << "abs max:  " << std::setw(12) << abs_max << std::endl;
     std::cout << "err mean: " << std::setw(12) << err_mean << std::endl;
     std::cout << "err max:  " << std::setw(12) << err_max << std::endl;
+    std::cout << "rel mean: " << std::setw(12) << (rel_count ? rel_sum / rel_count : 0.0) << std::endl;
+    std::cout << "rel max:  " << std::setw(12) << rel_max << std::endl;
   }
 
 
