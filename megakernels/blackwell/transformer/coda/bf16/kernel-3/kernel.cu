@@ -617,8 +617,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::vector<__nv_bfloat16*> d_ptrs(buf_count);
   std::vector<float*> rms_scale_ptrs(buf_count);
   float* ref_gemm_ptr;
-  float* ref_rms_scale_ptr;
-  float* ref_ewise_mul_ptr;
+  float* ref_row_scale_ptr;
   __nv_bfloat16* ref_swiglu_ptr;
 
   const size_t size_a = size_t(M) * K;
@@ -633,23 +632,20 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
     CHECK_CUDA(cudaMalloc(&rms_scale_ptrs[i], size_rms * sizeof(float)));
   }
   CHECK_CUDA(cudaMalloc(&ref_gemm_ptr, size_d * sizeof(float)));
-  CHECK_CUDA(cudaMalloc(&ref_rms_scale_ptr, size_d * sizeof(float)));
-  CHECK_CUDA(cudaMalloc(&ref_ewise_mul_ptr, size_d * sizeof(float)));
+  CHECK_CUDA(cudaMalloc(&ref_row_scale_ptr, size_d * sizeof(float)));
   CHECK_CUDA(cudaMalloc(&ref_swiglu_ptr, size_out * sizeof(__nv_bfloat16)));
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
-  constexpr float rms_scale = 0.05f;
   for (int i = 0; i < buf_count; i++) {
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(a_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(b_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
     util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(d_ptrs[i], size_out, 0.0f);
-    util::fill<float, util::FillMode::CONSTANT>(rms_scale_ptrs[i], size_rms, rms_scale);
+    util::fill<float, util::FillMode::UNIFORM>(rms_scale_ptrs[i], size_rms, seed + i * 100 + 2, 0.02f, 0.08f);
   }
   util::fill<float, util::FillMode::CONSTANT>(ref_gemm_ptr, size_d, 0.0f);
-  util::fill<float, util::FillMode::CONSTANT>(ref_rms_scale_ptr, size_d, rms_scale);
-  util::fill<float, util::FillMode::CONSTANT>(ref_ewise_mul_ptr, size_d, 0.0f);
+  util::fill<float, util::FillMode::CONSTANT>(ref_row_scale_ptr, size_d, 0.0f);
   util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(ref_swiglu_ptr, size_out, 0.0f);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
@@ -658,10 +654,10 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   linalg::matmul<__nv_bfloat16, float>(a_ptrs[0], b_ptrs[0], ref_gemm_ptr, M, N, K);
   CHECK_CUDA(cudaDeviceSynchronize());
 
-  linalg::ewise_mul<float, float, float>(ref_gemm_ptr, ref_rms_scale_ptr, ref_ewise_mul_ptr, M, N);
+  linalg::row_scale<float, float>(ref_gemm_ptr, ref_row_scale_ptr, rms_scale_ptrs[0], M, N);
   CHECK_CUDA(cudaDeviceSynchronize());
 
-  linalg::swiglu<float, __nv_bfloat16>(ref_ewise_mul_ptr, ref_swiglu_ptr, M, N, N >> 1);
+  linalg::swiglu<float, __nv_bfloat16>(ref_row_scale_ptr, ref_swiglu_ptr, M, N, N >> 1);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Computed reference GEMM + RMSNorm Scale + SwiGLU on device" << std::endl;
 
@@ -788,8 +784,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
   CHECK_CUDA(cudaFree(ref_gemm_ptr));
-  CHECK_CUDA(cudaFree(ref_rms_scale_ptr));
-  CHECK_CUDA(cudaFree(ref_ewise_mul_ptr));
+  CHECK_CUDA(cudaFree(ref_row_scale_ptr));
   CHECK_CUDA(cudaFree(ref_swiglu_ptr));
   for (int i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaFree(a_ptrs[i]));
