@@ -54,7 +54,9 @@ struct config {
   static constexpr uint32_t STORE_STAGES = BN / STORE_TMA_K;
   static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = BM * STORE_TMA_K * sizeof(__nv_bfloat16);
   static constexpr uint32_t STORE_PIPE_BUFFER_WIDTH = STORE_TMA_K * sizeof(__nv_bfloat16);
+
   static constexpr uint32_t STORE_WARPGROUPS = 2;
+  static constexpr uint32_t STORE_BARRIER = 1;
 
   // task id -> tile coordinate mapping
   static constexpr uint32_t TASK_SIZE = 2 * BM * 2 * BN;
@@ -319,6 +321,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
         const uint32_t store_mbar_addr = compute_pipe_mbar_addr + 8;
         mbarrier_try_wait(store_mbar_addr, (bitfield >> 16) & 0x1);
 
+        // guarantee all subsequent tcgen05.mma operations are ordered after all prior tcgen05.ld operations
+        asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
+
         for (int iter_k = 0; iter_k < grid_k; iter_k++) {
           // wait on tma mbarrier
           const uint32_t tma_mbar_addr = load_pipe_mbar_addr + (buf_idx * 16);
@@ -378,7 +383,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
-    
+
     const uint32_t store_warpgroup_id = warpgroup_id - 1;
     const uint32_t store_warp_id = warp_id % 4;
 
@@ -452,7 +457,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       "=f"(mma[120]), "=f"(mma[121]), "=f"(mma[122]), "=f"(mma[123]),
                       "=f"(mma[124]), "=f"(mma[125]), "=f"(mma[126]), "=f"(mma[127])
                     : "r"(tmem_addr));
-        asm volatile("tcgen05.wait::ld.sync.aligned;\n");
+
+        // guarantee tcgen05.ld operation has been executed
+        asm volatile("tcgen05.wait::ld.sync.aligned;\n" ::: "memory");
 
         // f32 -> bf16
         const uint32_t idx = n * (CONFIG::BN >> 2);
@@ -463,8 +470,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
       }
 
-      // guarantee tmem is completely drained before signaling that it is safe to accumulate into tmem
-      asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
+      // guarantee all (thread) prior tcgen05.ld operations are ordered before all subsequent tcgen05.mma operations
+      asm volatile("tcgen05.fence::before_thread_sync;\n" ::: "memory");
+
+      // guarantee all (warpgroup) prior tcgen05.ld operations have been executed and that tmem is completely drained
+      asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(CONFIG::STORE_BARRIER + store_warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
 
       // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 store mbarrier
       if (store_warp_id == 0 && elect_thread()) {
