@@ -482,6 +482,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
       }
 
+      // rmem -> gmem
       for (int iter_stage = 0; iter_stage < CONFIG::STORE_STAGES; iter_stage++) {
         const uint32_t stage_offset_idx = iter_stage * (CONFIG::STORE_TMA_K >> 1);
 
