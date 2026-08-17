@@ -368,7 +368,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   } else {
     // request registers
-    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(232));
 
     uint32_t cluster_id;
     asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
