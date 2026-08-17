@@ -13,74 +13,59 @@ namespace util = bench::util;
 
 static constexpr uint32_t WARP_SIZE = 32;
 static constexpr uint32_t WARPGROUP_SIZE = WARP_SIZE * 4;
-static constexpr uint32_t CTA_SIZE = WARP_SIZE * 12;
+static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 3;
 static constexpr uint32_t CLUSTER_SIZE = 2;
 static constexpr uint32_t NUM_CLUSTERS = 74;
 
-template<uint32_t _BM, uint32_t _BN, uint32_t _BK, uint32_t _LOAD_TMA_K, uint32_t _STORE_TMA_K, uint32_t _TAIL_STORE_TMA_K, uint32_t _MMA_K, uint32_t _LOAD_PIPE_DEPTH, uint32_t _STORE_PIPE_DEPTH, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
+template<uint32_t _LOAD_PIPE_DEPTH, uint32_t _STORE_PIPE_DEPTH, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
-  static constexpr uint32_t BM = _BM;
-  static constexpr uint32_t BN = _BN;
-  static constexpr uint32_t BK = _BK;
+  static constexpr uint32_t BM = 128;
+  static constexpr uint32_t BN = 256;
+  static constexpr uint32_t BK = 64;
 
   // tma swizzle dims
-  static constexpr uint32_t LOAD_TMA_K = _LOAD_TMA_K;
-  static constexpr uint32_t STORE_TMA_K = _STORE_TMA_K;
-  static constexpr uint32_t TAIL_STORE_TMA_K = _TAIL_STORE_TMA_K;
+  static constexpr uint32_t LOAD_TMA_K = 64;
+  static constexpr uint32_t STORE_TMA_K = 32;
 
   // mma contraction dim
-  static constexpr uint32_t MMA_K = _MMA_K;
+  static constexpr uint32_t MMA_K = 16;
 
   // load pipe
   static constexpr uint32_t LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
-  static constexpr uint32_t LOAD_PIPE_MBARRIERS = _LOAD_PIPE_DEPTH * 2;
+  static constexpr uint32_t LOAD_PIPE_MBARS = _LOAD_PIPE_DEPTH * 2;
 
-  static constexpr uint32_t A_PARTITION_SIZE = _BM * _LOAD_TMA_K * sizeof(__nv_bfloat16);
-  static constexpr uint32_t B_PARTITION_SIZE = (_BN >> 1) * _LOAD_TMA_K * sizeof(__nv_bfloat16);
+  static constexpr uint32_t A_PARTITION_SIZE = BM * LOAD_TMA_K * sizeof(__nv_bfloat16);
+  static constexpr uint32_t B_PARTITION_SIZE = (BN >> 1) * LOAD_TMA_K * sizeof(__nv_bfloat16);
 
   static constexpr uint32_t LOAD_PIPE_BUFFER_SIZE = A_PARTITION_SIZE + 2 * B_PARTITION_SIZE;
 
   // compute pipe
   static constexpr uint32_t COMPUTE_PIPE_DEPTH = 2;
-  static constexpr uint32_t COMPUTE_PIPE_MBARRIERS = COMPUTE_PIPE_DEPTH * 2;
+  static constexpr uint32_t COMPUTE_PIPE_MBARS = COMPUTE_PIPE_DEPTH * 2;
 
   // store pipe
   static constexpr uint32_t STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
-  static constexpr uint32_t STORE_STAGES = _BN / _STORE_TMA_K;
-  static constexpr uint32_t TAIL_STORE_PIPE_DEPTH = _BN / _TAIL_STORE_TMA_K;
-  static constexpr uint32_t TAIL_STORE_STAGES = _BN / _TAIL_STORE_TMA_K;
+  static constexpr uint32_t STORE_STAGES = BN / STORE_TMA_K;
 
-  static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = _BM * _STORE_TMA_K * sizeof(__nv_bfloat16);
-  static constexpr uint32_t STORE_PIPE_BUFFER_WIDTH = _STORE_TMA_K * sizeof(__nv_bfloat16);
-  static constexpr uint32_t TAIL_STORE_PIPE_BUFFER_SIZE = _BM * _TAIL_STORE_TMA_K * sizeof(__nv_bfloat16);
-  static constexpr uint32_t TAIL_STORE_PIPE_BUFFER_WIDTH = _TAIL_STORE_TMA_K * sizeof(__nv_bfloat16);
+  static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = BM * STORE_TMA_K * sizeof(__nv_bfloat16);
+  static constexpr uint32_t STORE_PIPE_BUFFER_WIDTH = STORE_TMA_K * sizeof(__nv_bfloat16);
 
   static constexpr uint32_t STORE_WARPGROUPS = 2;
 
   // task id -> tile coordinate mapping
+  static constexpr uint32_t TASK_SIZE = 2 * BM * 2 * BN;
   static constexpr uint32_t TASK_MODE = _TASK_MODE;
   static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
-  static constexpr uint32_t TASK_SIZE = 2 * _BM * 2 * _BN;
-
+  
   // tmem deallocate mbarrier
-  static constexpr uint32_t TMEM_MBARRIERS = 1;
-
-  static_assert(_BM == 128);
-  static_assert(_BN == 256);
-  static_assert(_BK == 64);
-  static_assert(_LOAD_TMA_K == 64);
-  static_assert(_STORE_TMA_K == 32);
-  static_assert(_TAIL_STORE_TMA_K == 64);
-  static_assert(_MMA_K == 16);
-  static_assert(STORE_STAGES % STORE_PIPE_DEPTH == 0);
+  static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
 };
 
 struct globals {
   const CUtensorMap a_tmap;
   const CUtensorMap b_tmap;
   const CUtensorMap d_tmap;
-  const CUtensorMap d_tail_tmap;
 
   const uint32_t M;
   const uint32_t N;
@@ -197,10 +182,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
   const uint32_t load_pipe_addr = __store_pipe_addr + (CONFIG::STORE_WARPGROUPS * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE);
 
   // set up mbarriers
-  __shared__ __align__(8) uint64_t __mbars[CONFIG::LOAD_PIPE_MBARRIERS + CONFIG::COMPUTE_PIPE_MBARRIERS + CONFIG::TMEM_MBARRIERS];
+  __shared__ __align__(8) uint64_t __mbars[CONFIG::LOAD_PIPE_MBARS + CONFIG::COMPUTE_PIPE_MBARS + CONFIG::TMEM_DEALLOC_MBARS];
   const uint32_t load_pipe_mbar_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__mbars));
-  const uint32_t compute_pipe_mbar_addr = load_pipe_mbar_addr + (CONFIG::LOAD_PIPE_MBARRIERS * 8);
-  const uint32_t tmem_dealloc_mbar_addr = compute_pipe_mbar_addr + (CONFIG::COMPUTE_PIPE_MBARRIERS * 8);
+  const uint32_t compute_pipe_mbar_addr = load_pipe_mbar_addr + (CONFIG::LOAD_PIPE_MBARS * 8);
+  const uint32_t tmem_dealloc_mbar_addr = compute_pipe_mbar_addr + (CONFIG::COMPUTE_PIPE_MBARS * 8);
 
   // set up tmem
   __shared__ uint32_t __tmem_base_addr;
@@ -620,7 +605,6 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::vector<CUtensorMap> a_tmaps;
   std::vector<CUtensorMap> b_tmaps;
   std::vector<CUtensorMap> d_tmaps;
-  std::vector<CUtensorMap> d_tail_tmaps;
   for (int i = 0; i < buf_count; i++) {
     CUtensorMap a_tmap;
     init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmap, a_ptrs[i], M, K);
@@ -633,15 +617,11 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
     CUtensorMap d_tmap;
     init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmap, d_ptrs[i], M, N);
     d_tmaps.push_back(d_tmap);
-
-    CUtensorMap d_tail_tmap;
-    init_3d_tensor_map<CONFIG::BM, CONFIG::TAIL_STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&d_tail_tmap, d_ptrs[i], M, N);
-    d_tail_tmaps.push_back(d_tail_tmap);
   }
 
   std::vector<globals> g;
   for (int i = 0; i < buf_count; i++) {
-    g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], d_tail_tmaps[i], M, N, K});
+    g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], M, N, K});
   }
 
   // set kernel attributes
@@ -748,9 +728,9 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 __host__
 int main() {
   // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, TAIL_STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE
-  benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(1024, 1024, 1024);
-  benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(2048, 2048, 2048);
-  benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(4096, 4096, 4096);
-  benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 1, 4>>(8192, 8192, 8192);
-  benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 1, 8>>(16384, 16384, 16384);
+  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(1024, 1024, 1024);
+  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(2048, 2048, 2048);
+  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(4096, 4096, 4096);
+  benchmark<config<4, 2, 1, 4>>(8192, 8192, 8192);
+  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 1, 8>>(16384, 16384, 16384);
 }
