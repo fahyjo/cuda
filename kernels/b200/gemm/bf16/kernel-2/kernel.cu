@@ -31,6 +31,13 @@ struct config {
   // mma contraction dim
   static constexpr uint32_t MMA_K = 16;
 
+  // mma instruction descriptor
+  static constexpr uint32_t I_DESC = (1U << 4U)               // D = f32
+                                   | (1U << 7U)               // A = bf16
+                                   | (1U << 10U)              // B = bf16
+                                   | (BN >> 3U << 17U)        // N dim
+                                   | ((BM * 2) >> 4U << 24U); // M dim
+
   // load pipe
   static constexpr uint32_t LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
@@ -194,8 +201,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
   __shared__ uint32_t __tmem_base_addr;
 
   if (warp_id == 0 && elect_thread()) {
-    // initialize load pipe mbarriers
     const uint32_t load_pipe_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_MBAR_OFFSET;
+    const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
+    const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
+
+    // initialize load pipe mbarriers
     #pragma unroll
     for (int i = 0; i < CONFIG::LOAD_PIPE_DEPTH; i++) {
       // cta 0 and cta 1 load warps send tma completion signal to cta 0
@@ -208,7 +218,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
 
     // initialize compute pipe mbarriers
-    const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
     #pragma unroll
     for (int i = 0; i < CONFIG::COMPUTE_PIPE_DEPTH; i++) {
       // cta 0 compute warps send compute completion signal to both cta 0 and cta 1
@@ -221,7 +230,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
 
     // initialize tmem dealloc mbarrier
-    const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "r"(1));
 
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
@@ -305,13 +313,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
       }
     } else if (cta_rank == 0 && (warp_id == 1 || warp_id == 2) && elect_thread()) {
-      // instruction descriptor for .kind::f16
-      const uint32_t i_desc = (1U << 4U)                       // D = f32
-                            | (1U << 7U)                       // A = bf16
-                            | (1U << 10U)                      // B = bf16
-                            | (CONFIG::BN >> 3U << 17U)        // N dim
-                            | ((CONFIG::BM * 2) >> 4U << 24U); // M dim
-
       const uint32_t compute_warp_id = warp_id - 1;
       const uint32_t compute_pipe_addr = __tmem_base_addr + (compute_warp_id * CONFIG::BN);
       const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET + (compute_warp_id * 16);
@@ -343,7 +344,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
               "setp.ne.b32 p, %4, 0;\n\t"
               "tcgen05.mma.cta_group::2.kind::f16 [%0], %1, %2, %3, p;\n\t"
               "}\n\t"
-              :: "r"(compute_pipe_addr), "l"(a_desc), "l"(b_desc), "r"(i_desc), "r"(iter_k | iter_mma)
+              :: "r"(compute_pipe_addr), "l"(a_desc), "l"(b_desc), "r"(CONFIG::I_DESC), "r"(iter_k | iter_mma)
             );
           }
 
