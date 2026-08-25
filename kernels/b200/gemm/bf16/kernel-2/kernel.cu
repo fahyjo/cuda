@@ -73,6 +73,10 @@ struct config {
   // tmem deallocate mbarrier
   static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
   static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
+
+  // totals
+  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + TMEM_DEALLOC_MBARS;
+  static constexpr uint32_t SMEM_SIZE = (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE) + (STORE_WARPGROUPS * STORE_PIPE_DEPTH * STORE_PIPE_BUFFER_SIZE);
 };
 
 struct globals {
@@ -194,7 +198,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
   const uint32_t __smem_base_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__smem));
 
   // set up mbarriers
-  __shared__ __align__(8) uint64_t __mbar[CONFIG::LOAD_PIPE_MBARS + CONFIG::COMPUTE_PIPE_MBARS + CONFIG::TMEM_DEALLOC_MBARS];
+  __shared__ __align__(8) uint64_t __mbar[CONFIG::MBARS];
   const uint32_t __mbar_base_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__mbar));
 
   // set up tmem
