@@ -1,48 +1,62 @@
 import modal
 import subprocess
 import sys
-from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent.parent
 REMOTE_DIR = "/code"
+REPO_ROOT = (subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            if modal.is_local() else REMOTE_DIR)
 
 
-image = (
+bench_image = (
   modal.Image.from_registry("nvidia/cuda:13.2.0-devel-ubuntu24.04", add_python="3.12")
   .entrypoint([])
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
 )
-app = modal.App(name="blackwell-bf16-gemm-double-accumulate", image=image)
+test_image = (
+  modal.Image.from_registry("nvidia/cuda:13.2.0-devel-ubuntu24.04", add_python="3.12")
+  .entrypoint([])
+  .uv_pip_install("torch", "numpy", index_url="https://download.pytorch.org/whl/cu130")
+  .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
+  .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
+  .add_local_file("test.py", f"{REMOTE_DIR}/test.py")
+  .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
+)
+app = modal.App(name="b200-bf16-gemm")
 
 
-def run_kernel():
+def run_kernel(args):
   try:
-    out = subprocess.run(["make", "run"], cwd=REMOTE_DIR, check=True, capture_output=True, text=True)
-    print(out.stdout)
-    if out.stderr:
-      print(out.stderr)
+    subprocess.run(args, cwd=REMOTE_DIR, check=True)
   except subprocess.CalledProcessError as e:
-    print("Error\n")
-    print(e.stderr)
-    print(e.stdout)
-    sys.exit(1)
+    raise RuntimeError(f"{' '.join(args)} failed with exit code {e.returncode}") from e
 
 
-@app.function(gpu="B200", timeout=180)
+@app.function(gpu="B200", image=bench_image, timeout=180)
 def benchmark():
-  print("Booting on B200 ...\n")
-  print("Compiling and Running Benchmark ...\n")
-  print("-" * 40)
+  print("Booting on B200 ...\n", flush=True)
+  print("Compiling and Running Benchmark ...\n", flush=True)
+  print("-" * 40, flush=True)
 
-  run_kernel()
+  run_kernel(["make", "run"])
+
+
+@app.function(gpu="B200", image=test_image, timeout=300)
+def test():
+  print("Booting on B200 ...\n", flush=True)
+  print("Compiling and Running Test ...\n", flush=True)
+  print("-" * 40, flush=True)
+
+  run_kernel(["make", "MODE=TEST", "run"])
 
 
 @app.local_entrypoint()
 def main(mode: str):
   if mode == "benchmark":
     benchmark.remote()
-
+  elif mode == "test":
+    test.remote()
   else:
     sys.exit(1)

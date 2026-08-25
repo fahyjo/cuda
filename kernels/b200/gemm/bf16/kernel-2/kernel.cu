@@ -1,14 +1,9 @@
 #include <cuda.h>
 #include <cuda_bf16.h>
-#include <chrono>
 #include <iostream>
-#include <thread>
-#include "linalg.cuh"
 #include "macros.cuh"
-#include "sampler.cuh"
 #include "util.cuh"
 
-namespace linalg = bench::linalg;
 namespace util = bench::util;
 
 static constexpr uint32_t WARP_SIZE = 32;
@@ -583,78 +578,69 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
   ));
 }
 
+#ifndef TEST_COMPILE
+
+#include <chrono>
+#include <thread>
+#include "sampler.cuh"
+
 template<typename CONFIG>
 __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
 
   // cooldown between benchmarks
-  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const uint32_t cache_footprint = ((M + N) * K * sizeof(__nv_bfloat16)) + (M * N * sizeof(__nv_bfloat16));
-  const uint32_t min_cache_footprint = uint32_t(l2_cache_size) * 3;
-  const uint32_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
+  const size_t cache_footprint = ((size_t(M) + N) * K * sizeof(__nv_bfloat16)) + (size_t(M) * N * sizeof(__nv_bfloat16));
+  const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
+  const size_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
   std::vector<__nv_bfloat16*> a_ptrs(buf_count);
   std::vector<__nv_bfloat16*> b_ptrs(buf_count);
   std::vector<__nv_bfloat16*> d_ptrs(buf_count);
-  __nv_bfloat16* ref_ptr;
 
   const size_t size_a = size_t(M) * K;
   const size_t size_b = size_t(N) * K;
   const size_t size_d = size_t(M) * N;
-  for (int i = 0; i < buf_count; i++) {
+  for (size_t i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&a_ptrs[i], size_a * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&b_ptrs[i], size_b * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&d_ptrs[i], size_d * sizeof(__nv_bfloat16)));
   }
-  CHECK_CUDA(cudaMalloc(&ref_ptr, size_d * sizeof(__nv_bfloat16)));
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
-  for (int i = 0; i < buf_count; i++) {
+  for (size_t i = 0; i < buf_count; i++) {
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(a_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(b_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
     util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(d_ptrs[i], size_d, 0.0f);
   }
-  util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(ref_ptr, size_d, 0.0f);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
-  // compute reference GEMM on device
-  linalg::matmul<__nv_bfloat16, __nv_bfloat16>(a_ptrs[0], b_ptrs[0], ref_ptr, M, N, K);
-  CHECK_CUDA(cudaDeviceSynchronize());
-  std::cout << "Computed reference GEMM on device" << std::endl;
-
   // prepare kernel inputs
-  std::vector<CUtensorMap> a_tmaps;
-  std::vector<CUtensorMap> b_tmaps;
-  std::vector<CUtensorMap> d_tmaps;
-  for (int i = 0; i < buf_count; i++) {
-    CUtensorMap a_tmap;
-    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmap, a_ptrs[i], M, K);
-    a_tmaps.push_back(a_tmap);
-
-    CUtensorMap b_tmap;
-    init_3d_tensor_map<(CONFIG::BN >> 1), CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmap, b_ptrs[i], N, K);
-    b_tmaps.push_back(b_tmap);
-
-    CUtensorMap d_tmap;
-    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmap, d_ptrs[i], M, N);
-    d_tmaps.push_back(d_tmap);
+  constexpr uint32_t B_BOX_HEIGHT = CONFIG::BN >> 1;
+  std::vector<CUtensorMap> a_tmaps(buf_count);
+  std::vector<CUtensorMap> b_tmaps(buf_count);
+  std::vector<CUtensorMap> d_tmaps(buf_count);
+  for (size_t i = 0; i < buf_count; i++) {
+    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmaps[i], a_ptrs[i], M, K);
+    init_3d_tensor_map<B_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmaps[i], b_ptrs[i], N, K);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmaps[i], d_ptrs[i], M, N);
   }
 
   std::vector<globals> g;
-  for (int i = 0; i < buf_count; i++) {
+  for (size_t i = 0; i < buf_count; i++) {
     g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], M, N, K});
   }
 
   // set kernel attributes
-  constexpr int smem_size = CONFIG::LOAD_PIPE_DEPTH * CONFIG::LOAD_PIPE_BUFFER_SIZE + CONFIG::STORE_WARPGROUPS * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE;
+  constexpr int smem_size = CONFIG::SMEM_SIZE;
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
   // create cuda stream
@@ -673,20 +659,20 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   CHECK_CUDA(cudaEventCreate(&stop));
 
   // prepare kernel launch config
-  const uint32_t num_tasks = uint32_t(size_d) / CONFIG::TASK_SIZE;
-  const uint32_t num_clusters = std::min(num_tasks, NUM_CLUSTERS);
+  const size_t num_tasks = size_d / CONFIG::TASK_SIZE;
+  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
   dim3 grid(num_clusters * CLUSTER_SIZE);
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
   // iters
-  constexpr uint32_t warmup_iters = 10;
-  constexpr uint32_t benchmark_iters = 100;
+  constexpr size_t warmup_iters = 10;
+  constexpr size_t benchmark_iters = 100;
 
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (int i = 0; i < warmup_iters; i++) {
-    int idx = i % buf_count;
+  for (size_t i = 0; i < warmup_iters; i++) {
+    size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &warmup_graph));
@@ -694,8 +680,8 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (int i = 0; i < benchmark_iters; i++) {
-    int idx = i % buf_count;
+  for (size_t i = 0; i < benchmark_iters; i++) {
+    size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &benchmark_graph));
@@ -732,11 +718,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
-  std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl;
-
-  // verify results
-  util::check_correctness<__nv_bfloat16>(d_ptrs[0], ref_ptr, size_d);
-  std::cout << std::endl;
+  std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl << std::endl;
   
   // clean up
   CHECK_CUDA(cudaEventDestroy(start));
@@ -746,8 +728,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   CHECK_CUDA(cudaGraphDestroy(warmup_graph));
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
-  CHECK_CUDA(cudaFree(ref_ptr));
-  for (int i = 0; i < buf_count; i++) {
+  for (size_t i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaFree(a_ptrs[i]));
     CHECK_CUDA(cudaFree(b_ptrs[i]));
     CHECK_CUDA(cudaFree(d_ptrs[i]));
@@ -756,10 +737,76 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
 __host__
 int main() {
-  // BM, BN, BK, LOAD_TMA_K, STORE_TMA_K, TAIL_STORE_TMA_K, MMA_K, LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE
-  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(1024, 1024, 1024);
-  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(2048, 2048, 2048);
-  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 0, 0>>(4096, 4096, 4096);
+  // LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE
+  // benchmark<config<4, 2, 0, 0>>(1024, 1024, 1024);
+  // benchmark<config<4, 2, 0, 0>>(2048, 2048, 2048);
+  // benchmark<config<4, 2, 0, 0>>(4096, 4096, 4096);
   benchmark<config<4, 2, 1, 4>>(8192, 8192, 8192);
-  // benchmark<config<128, 256, 64, 64, 32, 64, 16, 4, 2, 1, 8>>(16384, 16384, 16384);
+  // benchmark<config<4, 2, 1, 8>>(16384, 16384, 16384);
 }
+
+#else
+
+#include <torch/extension.h>
+#include <ATen/cuda/CUDAContext.h>
+
+template<typename CONFIG>
+__host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_t M, uint32_t N, uint32_t K, cudaStream_t stream) {
+  // prepare kernel inputs
+  CUtensorMap a_tmap;
+  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmap, A, M, K);
+
+  CUtensorMap b_tmap;
+  constexpr uint32_t B_BOX_HEIGHT = CONFIG::BN >> 1;
+  init_3d_tensor_map<B_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmap, B, N, K);
+
+  CUtensorMap d_tmap;
+  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmap, D, M, N);
+
+  globals g {a_tmap, b_tmap, d_tmap, M, N, K};
+
+  // set kernel attributes
+  constexpr int smem_size = CONFIG::SMEM_SIZE;
+  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
+
+  // prepare kernel launch config
+  const size_t num_tasks = (size_t(M) * N) / CONFIG::TASK_SIZE;
+  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
+  dim3 grid(num_clusters * CLUSTER_SIZE);
+  dim3 block(CTA_SIZE);
+  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+
+  // launch kernel
+  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
+  CHECK_CUDA(cudaGetLastError());
+  CHECK_CUDA(cudaStreamSynchronize(stream));
+}
+
+__host__
+void test_entrypoint(const at::Tensor& A, const at::Tensor& B, at::Tensor& D, uint32_t M, uint32_t N, uint32_t K) {
+  if (M == 1024 || M == 2048 || M == 4096) {
+    test<config<4, 2, 0, 0>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
+                             M, N, K, at::cuda::getCurrentCUDAStream());
+  } else if (M == 8192) {
+    test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
+                             M, N, K, at::cuda::getCurrentCUDAStream());
+  } else {
+    test<config<4, 2, 1, 8>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
+                             M, N, K, at::cuda::getCurrentCUDAStream());
+  }
+  
+}
+
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+  m.def("test_entrypoint", &test_entrypoint,
+        pybind11::arg("A"), pybind11::arg("B"), pybind11::arg("D"),
+        pybind11::arg("M"), pybind11::arg("N"), pybind11::arg("K"));
+}
+
+#endif
