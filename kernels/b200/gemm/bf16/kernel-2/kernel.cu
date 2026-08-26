@@ -416,6 +416,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (store_warpgroup_id * 16);
       mbarrier_try_wait(compute_mbar_addr, bitfield & 0x1);
 
+      // guarantee all subsequent tcgen05.ld operations are ordered after all prior tcgen05.mma operations
+      asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
+
       // tmem -> rmem
       uint32_t mma_bf16[CONFIG::BN >> 1];
       for (int n = 0; n < CONFIG::BN >> 7; n++) {
