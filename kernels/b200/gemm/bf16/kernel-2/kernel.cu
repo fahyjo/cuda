@@ -461,9 +461,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       "=f"(mma[124]), "=f"(mma[125]), "=f"(mma[126]), "=f"(mma[127])
                     : "r"(tmem_addr));
 
-        // guarantee tcgen05.ld operation has been executed
-        asm volatile("tcgen05.wait::ld.sync.aligned;\n" ::: "memory");
-
         // f32 -> bf16
         const uint32_t idx = n * (CONFIG::BN >> 2);
         #pragma unroll
@@ -472,6 +469,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
           mma_bf16[idx + iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
         }
       }
+
+      // guarantee tcgen05.ld operation has been executed
+      asm volatile("tcgen05.wait::ld.sync.aligned;\n" ::: "memory");
 
       // guarantee all (thread) prior tcgen05.ld operations are ordered before all subsequent tcgen05.mma operations
       asm volatile("tcgen05.fence::before_thread_sync;\n" ::: "memory");
