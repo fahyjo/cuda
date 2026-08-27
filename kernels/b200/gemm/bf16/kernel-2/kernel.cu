@@ -544,7 +544,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // wait until there is at least one open store pipe buffer
         asm volatile("cp.async.bulk.wait_group.read %0;\n" :: "n"(CONFIG::STORE_PIPE_DEPTH - 1) : "memory");
-        asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
+        asm volatile("barrier.cta.sync.aligned %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
         // rmem -> smem
         const uint32_t row = lane_id & 0x7;
@@ -561,7 +561,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
 
         // guarantee all st.shared::cta operations have been executed and are visible to every other thread in warpgroup
-        asm volatile("bar.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
+        asm volatile("barrier.cta.sync.aligned %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
         // smem -> gmem
         if (store_warp_id == 0 && elect_thread()) {
@@ -571,7 +571,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // issue tma store
           const uint32_t offset_col = task_offset_col + iter_stage;
           asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2, %3}], [%4], %5;\n"
-                      :: "l"((const void*)&g.d_tmap), "r"(0), "r"(offset_m), "r"(offset_col), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
+                      :: "l"((const void*)&g.d_tmap), "n"(0), "r"(offset_m), "r"(offset_col), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
 
           // commit tma
           asm volatile("cp.async.bulk.commit_group;\n");
@@ -586,7 +586,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
 
     // guarantee store warpgroup 0 and store warpgroup 1 are finished with tmem
-    asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(CONFIG::STORE_EXIT_BARRIER), "n"(2 * WARPGROUP_SIZE) : "memory");
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::STORE_EXIT_BARRIER), "n"(2 * WARPGROUP_SIZE) : "memory");
 
     if (store_warpgroup_id == 0 && store_warp_id == 0) {
       // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
@@ -596,7 +596,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
       // deallocate tmem
       mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
-      asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "r"(CONFIG::TMEM_COLS));
+      asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "n"(CONFIG::TMEM_COLS));
     }
 
     // wait for all open, committed tma groups to complete
