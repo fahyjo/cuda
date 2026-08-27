@@ -187,6 +187,8 @@ uint64_t make_tile_desc(uint32_t addr) {
 }
 
 template<typename CONFIG>
+__cluster_dims__(2, 1, 1)
+__block_size__((CTA_SIZE, 1, 1))
 __launch_bounds__(CTA_SIZE, 1)
 __global__ void kernel(const __grid_constant__ globals g) {
   const uint32_t warpgroup_id = threadIdx.x / WARPGROUP_SIZE;
@@ -713,12 +715,12 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   // prepare kernel launch config
   const size_t num_tasks = size_d / CONFIG::TASK_SIZE;
   const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
-  dim3 grid(num_clusters * CLUSTER_SIZE);
+  dim3 grid(num_clusters);
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
   // iters
-  constexpr size_t warmup_iters = 10;
+  constexpr size_t warmup_iters = 500;
   constexpr size_t benchmark_iters = 100;
 
   // capture warmup graph
@@ -824,7 +826,7 @@ __host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_
   // prepare kernel launch config
   const size_t num_tasks = (size_t(M) * N) / CONFIG::TASK_SIZE;
   const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
-  dim3 grid(num_clusters * CLUSTER_SIZE);
+  dim3 grid(num_clusters);
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
