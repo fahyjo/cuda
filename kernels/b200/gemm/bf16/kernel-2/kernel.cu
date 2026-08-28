@@ -525,7 +525,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // wait until there is at least one open store pipe buffer
         asm volatile("cp.async.bulk.wait_group.read %0;\n" :: "n"(CONFIG::STORE_PIPE_DEPTH - 1) : "memory");
-        asm volatile("barrier.cta.sync.aligned %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
+        asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
         // rmem -> smem
         const uint32_t row = lane_id & 0x7;
@@ -542,7 +542,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
 
         // guarantee all st.shared::cta operations have been executed and are visible to every other thread in warpgroup
-        asm volatile("barrier.cta.sync.aligned %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
+        asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(store_warpgroup_id + 1), "n"(WARPGROUP_SIZE) : "memory");
 
         // smem -> gmem
         if (store_warp_id == 0 && elect_thread()) {
