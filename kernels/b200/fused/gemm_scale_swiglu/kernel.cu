@@ -45,17 +45,21 @@ struct config {
   static constexpr uint32_t LOAD_PIPE_BUFFER_SIZE = A_PARTITION_SIZE + 2 * B_PARTITION_SIZE;
 
   // compute pipe
-  static constexpr uint32_t COMPUTE_PIPE_DEPTH = 2;
-  static constexpr uint32_t COMPUTE_PIPE_OFFSET = 0;
+  static constexpr uint32_t COMPUTE_PIPE_DEPTH = 1;
+  static constexpr uint32_t GATE_BUF_OFFSET = 0;
+  static constexpr uint32_t VALUE_BUF_OFFSET = 256;
 
   static constexpr uint32_t COMPUTE_PIPE_MBARS = COMPUTE_PIPE_DEPTH * 2;
   static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
+
+  static constexpr float LAMBDA = -1.4426950408889634f;
+  static constexpr float INV_LAMBDA = -0.6931471805599453f;
 
   // store pipe
   static constexpr uint32_t STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
   static constexpr uint32_t STORE_PIPE_OFFSET = LOAD_PIPE_OFFSET + (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE);
 
-  static constexpr uint32_t STORE_STAGES = BN / STORE_TMA_K;
+  static constexpr uint32_t STORE_STAGES = (BN >> 1) / STORE_TMA_K;
   static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = BM * STORE_TMA_K * sizeof(__nv_bfloat16);
   static constexpr uint32_t STORE_PIPE_BUFFER_WIDTH = STORE_TMA_K * sizeof(__nv_bfloat16);
 
@@ -63,7 +67,7 @@ struct config {
   static constexpr uint32_t STORE_EXIT_BARRIER = 3;
 
   // task id -> tile coordinate mapping
-  static constexpr uint32_t TASK_SIZE = 2 * BM * 2 * BN;
+  static constexpr uint32_t TASK_SIZE = 2 * BM * BN;
   static constexpr uint32_t TASK_MODE = _TASK_MODE;
   static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
   
@@ -78,13 +82,16 @@ struct config {
 };
 
 struct globals {
-  const CUtensorMap a_tmap;
-  const CUtensorMap b_tmap;
-  const CUtensorMap d_tmap;
+  const CUtensorMap x_tmap;
+  const CUtensorMap wg_tmap;
+  const CUtensorMap wu_tmap;
+  const CUtensorMap z_tmap;
 
-  const uint32_t M;
-  const uint32_t N;
-  const uint32_t K;
+  const uint32_t T;
+  const uint32_t D;
+  const uint32_t I;
+
+  float const* row_scale_ptr;
 };
 
 __device__ __forceinline__
@@ -205,11 +212,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
     for (int i = 0; i < CONFIG::COMPUTE_PIPE_DEPTH; i++) {
       // cta 0 compute warps send compute completion signal to both cta 0 and cta 1
       const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (i * 16);
-      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(compute_mbar_addr), "n"(1));
+      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(compute_mbar_addr), "n"(2));
 
       // cta 0 and cta 1 store warpgroup warps send store completion signal to cta 0
       const uint32_t store_mbar_addr = compute_mbar_addr + 8;
-      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(store_mbar_addr), "n"(8));
+      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(store_mbar_addr), "n"(16));
     }
 
     // initialize tmem dealloc mbarrier
@@ -223,7 +230,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
   } else if (warp_id == 4) {
     // allocate tmem
     const uint32_t tmem_base_addr = static_cast<uint32_t>(__cvta_generic_to_shared(&__tmem_base_addr));
-    asm volatile("tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%0], %1;\n" :: "r"(tmem_base_addr), "r"(CONFIG::TMEM_COLS));
+    asm volatile("tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%0], %1;\n" :: "r"(tmem_base_addr), "n"(CONFIG::TMEM_COLS));
     asm volatile("tcgen05.relinquish_alloc_permit.cta_group::2.sync.aligned;\n");
   }
 
@@ -241,11 +248,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
-    const uint32_t grid_m = g.M / CONFIG::BM;
-    const uint32_t grid_n = g.N / CONFIG::BN;
-    const uint32_t grid_k = g.K / CONFIG::BK;
+    const uint32_t grid_m = g.T / CONFIG::BM;
+    const uint32_t grid_n = g.I / CONFIG::BN;
+    const uint32_t grid_k = g.D / CONFIG::BK;
 
-    const uint32_t problem_size = g.M * g.N;
+    const uint32_t problem_size = g.T * g.I;
     const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
     const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
@@ -261,10 +268,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n >> 1);
+        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
         const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
-        const uint32_t offset_n1 = (task_n * 2 * CONFIG::BN) + (cta_rank * (CONFIG::BN >> 1));
-        const uint32_t offset_n2 = offset_n1 + CONFIG::BN;
+        const uint32_t offset_n = (task_n * CONFIG::BN) + (cta_rank * (CONFIG::BN >> 1));
 
         for (int iter_k = 0; iter_k < grid_k; iter_k++) {
           // wait on mma mbarrier
@@ -282,11 +288,11 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t b1_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE;
           const uint32_t b2_partition_addr = b1_partition_addr + CONFIG::B_PARTITION_SIZE;
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                      :: "r"(a_partition_addr), "l"((const void*)&g.a_tmap), "n"(0), "r"(offset_m), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+                      :: "r"(a_partition_addr), "l"((const void*)&g.x_tmap), "n"(0), "r"(offset_m), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                      :: "r"(b1_partition_addr), "l"((const void*)&g.b_tmap), "n"(0), "r"(offset_n1), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+                      :: "r"(b1_partition_addr), "l"((const void*)&g.wg_tmap), "n"(0), "r"(offset_n), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                      :: "r"(b2_partition_addr), "l"((const void*)&g.b_tmap), "n"(0), "r"(offset_n2), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+                      :: "r"(b2_partition_addr), "l"((const void*)&g.wu_tmap), "n"(0), "r"(offset_n), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
 
           // flip mma phase when cycle through buffers
           buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
@@ -298,7 +304,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     } else if (cta_rank == 0 && (warp_id == 1 || warp_id == 2) && elect_thread()) {
       const uint32_t compute_warp_id = warp_id - 1;
       const uint32_t compute_pipe_addr = __tmem_base_addr + (compute_warp_id * CONFIG::BN);
-      const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET + (compute_warp_id * 16);
+      const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
 
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
         // wait on store mbarrier
@@ -370,17 +376,21 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     const uint32_t store_warpgroup_id = warpgroup_id - 1;
     const uint32_t store_warp_id = warp_id % 4;
+    const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
 
-    const uint32_t grid_m = g.M / CONFIG::BM;
-    const uint32_t grid_n = g.N / CONFIG::BN;
+    const uint32_t grid_m = g.T / CONFIG::BM;
+    const uint32_t grid_n = g.I / CONFIG::BN;
 
-    const uint32_t problem_size = g.M * g.N;
+    const uint32_t problem_size = g.T * g.I;
     const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
-    const uint32_t compute_pipe_addr = __tmem_base_addr + CONFIG::COMPUTE_PIPE_OFFSET + (((cta_rank * 128) + (store_warp_id * 32)) << 16) + (store_warpgroup_id * CONFIG::BN);
+    const uint64_t row_scale_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_ptr));
+
+    const uint32_t gate_buf_addr = __tmem_base_addr + CONFIG::GATE_BUF_OFFSET + (((cta_rank * 128) + (store_warp_id * 32)) << 16) + (store_warpgroup_id * (CONFIG::BN >> 1));
+    const uint32_t value_buf_addr = __tmem_base_addr + CONFIG::VALUE_BUF_OFFSET + (((cta_rank * 128) + (store_warp_id * 32)) << 16) + (store_warpgroup_id * (CONFIG::BN >> 1));
     const uint32_t store_pipe_addr = __smem_base_addr + CONFIG::STORE_PIPE_OFFSET + (store_warpgroup_id * CONFIG::STORE_PIPE_DEPTH * CONFIG::STORE_PIPE_BUFFER_SIZE);
 
-    const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET + (store_warpgroup_id * 16);
+    const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
     const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
 
     uint32_t bitfield = 0xFFFF0000;
@@ -392,9 +402,16 @@ __global__ void kernel(const __grid_constant__ globals g) {
     asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-      const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n >> 1);
+      const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
       const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
       const uint32_t task_offset_col = (task_n * 2 * CONFIG::STORE_STAGES) + (store_warpgroup_id * CONFIG::STORE_STAGES);
+
+      // load row scale
+      const uint64_t row_scale_addr = row_scale_base_addr + ((offset_m + store_lane_id) * sizeof(float));
+      float row_scale;
+      asm volatile("ld.global.b32 %0, [%1];\n" : "=f"(row_scale) : "l"(row_scale_addr) : "memory");
+      const float row_scale_lambda = row_scale * CONFIG::LAMBDA;
+      const float row_scale_inv_lambda = row_scale * CONFIG::INV_LAMBDA;
 
       // wait on compute mbarrier
       const uint32_t compute_mbar_addr = compute_pipe_mbar_addr;
@@ -404,95 +421,134 @@ __global__ void kernel(const __grid_constant__ globals g) {
       asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
 
       // tmem -> rmem
-      uint32_t mma_bf16[CONFIG::BN >> 1];
+      uint32_t value_bf16[CONFIG::BN >> 2];
 
-      // tmem cols 0-127
+      // Z cols 0-64
       {
-        float mma[CONFIG::BN >> 1];
-        asm volatile("tcgen05.ld.sync.aligned.32x32b.x64.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
-                    : "=f"(mma[0]),   "=f"(mma[1]),   "=f"(mma[2]),   "=f"(mma[3]),
-                      "=f"(mma[4]),   "=f"(mma[5]),   "=f"(mma[6]),   "=f"(mma[7]),
-                      "=f"(mma[8]),   "=f"(mma[9]),   "=f"(mma[10]),  "=f"(mma[11]),
-                      "=f"(mma[12]),  "=f"(mma[13]),  "=f"(mma[14]),  "=f"(mma[15]),
-                      "=f"(mma[16]),  "=f"(mma[17]),  "=f"(mma[18]),  "=f"(mma[19]),
-                      "=f"(mma[20]),  "=f"(mma[21]),  "=f"(mma[22]),  "=f"(mma[23]),
-                      "=f"(mma[24]),  "=f"(mma[25]),  "=f"(mma[26]),  "=f"(mma[27]),
-                      "=f"(mma[28]),  "=f"(mma[29]),  "=f"(mma[30]),  "=f"(mma[31]),
-                      "=f"(mma[32]),  "=f"(mma[33]),  "=f"(mma[34]),  "=f"(mma[35]),
-                      "=f"(mma[36]),  "=f"(mma[37]),  "=f"(mma[38]),  "=f"(mma[39]),
-                      "=f"(mma[40]),  "=f"(mma[41]),  "=f"(mma[42]),  "=f"(mma[43]),
-                      "=f"(mma[44]),  "=f"(mma[45]),  "=f"(mma[46]),  "=f"(mma[47]),
-                      "=f"(mma[48]),  "=f"(mma[49]),  "=f"(mma[50]),  "=f"(mma[51]),
-                      "=f"(mma[52]),  "=f"(mma[53]),  "=f"(mma[54]),  "=f"(mma[55]),
-                      "=f"(mma[56]),  "=f"(mma[57]),  "=f"(mma[58]),  "=f"(mma[59]),
-                      "=f"(mma[60]),  "=f"(mma[61]),  "=f"(mma[62]),  "=f"(mma[63])
-                    : "r"(compute_pipe_addr));
-        asm volatile("tcgen05.ld.sync.aligned.32x32b.x64.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
-                    : "=f"(mma[64]),  "=f"(mma[65]),  "=f"(mma[66]),  "=f"(mma[67]),
-                      "=f"(mma[68]),  "=f"(mma[69]),  "=f"(mma[70]),  "=f"(mma[71]),
-                      "=f"(mma[72]),  "=f"(mma[73]),  "=f"(mma[74]),  "=f"(mma[75]),
-                      "=f"(mma[76]),  "=f"(mma[77]),  "=f"(mma[78]),  "=f"(mma[79]),
-                      "=f"(mma[80]),  "=f"(mma[81]),  "=f"(mma[82]),  "=f"(mma[83]),
-                      "=f"(mma[84]),  "=f"(mma[85]),  "=f"(mma[86]),  "=f"(mma[87]),
-                      "=f"(mma[88]),  "=f"(mma[89]),  "=f"(mma[90]),  "=f"(mma[91]),
-                      "=f"(mma[92]),  "=f"(mma[93]),  "=f"(mma[94]),  "=f"(mma[95]),
-                      "=f"(mma[96]),  "=f"(mma[97]),  "=f"(mma[98]),  "=f"(mma[99]),
-                      "=f"(mma[100]), "=f"(mma[101]), "=f"(mma[102]), "=f"(mma[103]),
-                      "=f"(mma[104]), "=f"(mma[105]), "=f"(mma[106]), "=f"(mma[107]),
-                      "=f"(mma[108]), "=f"(mma[109]), "=f"(mma[110]), "=f"(mma[111]),
-                      "=f"(mma[112]), "=f"(mma[113]), "=f"(mma[114]), "=f"(mma[115]),
-                      "=f"(mma[116]), "=f"(mma[117]), "=f"(mma[118]), "=f"(mma[119]),
-                      "=f"(mma[120]), "=f"(mma[121]), "=f"(mma[122]), "=f"(mma[123]),
-                      "=f"(mma[124]), "=f"(mma[125]), "=f"(mma[126]), "=f"(mma[127])
-                    : "r"(compute_pipe_addr + 64));
+        float gate[CONFIG::BN >> 2];
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(gate[0]),   "=f"(gate[1]),   "=f"(gate[2]),   "=f"(gate[3]),
+                      "=f"(gate[4]),   "=f"(gate[5]),   "=f"(gate[6]),   "=f"(gate[7]),
+                      "=f"(gate[8]),   "=f"(gate[9]),   "=f"(gate[10]),  "=f"(gate[11]),
+                      "=f"(gate[12]),  "=f"(gate[13]),  "=f"(gate[14]),  "=f"(gate[15]),
+                      "=f"(gate[16]),  "=f"(gate[17]),  "=f"(gate[18]),  "=f"(gate[19]),
+                      "=f"(gate[20]),  "=f"(gate[21]),  "=f"(gate[22]),  "=f"(gate[23]),
+                      "=f"(gate[24]),  "=f"(gate[25]),  "=f"(gate[26]),  "=f"(gate[27]),
+                      "=f"(gate[28]),  "=f"(gate[29]),  "=f"(gate[30]),  "=f"(gate[31])
+                    : "r"(gate_buf_addr));
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(gate[32]),  "=f"(gate[33]),  "=f"(gate[34]),  "=f"(gate[35]),
+                      "=f"(gate[36]),  "=f"(gate[37]),  "=f"(gate[38]),  "=f"(gate[39]),
+                      "=f"(gate[40]),  "=f"(gate[41]),  "=f"(gate[42]),  "=f"(gate[43]),
+                      "=f"(gate[44]),  "=f"(gate[45]),  "=f"(gate[46]),  "=f"(gate[47]),
+                      "=f"(gate[48]),  "=f"(gate[49]),  "=f"(gate[50]),  "=f"(gate[51]),
+                      "=f"(gate[52]),  "=f"(gate[53]),  "=f"(gate[54]),  "=f"(gate[55]),
+                      "=f"(gate[56]),  "=f"(gate[57]),  "=f"(gate[58]),  "=f"(gate[59]),
+                      "=f"(gate[60]),  "=f"(gate[61]),  "=f"(gate[62]),  "=f"(gate[63])
+                    : "r"(gate_buf_addr + 32));
+
+        // apply row scale and change of base to gate
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          gate[i] *= row_scale_lambda;
+        }
+
+        // silu gate
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          float silu;
+          asm volatile("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(gate[i]));
+          asm volatile("rcp.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(silu + 1.0f));
+          gate[i] *= silu;
+        }
+
+        float value[CONFIG::BN >> 2];
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(value[0]),   "=f"(value[1]),   "=f"(value[2]),   "=f"(value[3]),
+                      "=f"(value[4]),   "=f"(value[5]),   "=f"(value[6]),   "=f"(value[7]),
+                      "=f"(value[8]),   "=f"(value[9]),   "=f"(value[10]),  "=f"(value[11]),
+                      "=f"(value[12]),  "=f"(value[13]),  "=f"(value[14]),  "=f"(value[15]),
+                      "=f"(value[16]),  "=f"(value[17]),  "=f"(value[18]),  "=f"(value[19]),
+                      "=f"(value[20]),  "=f"(value[21]),  "=f"(value[22]),  "=f"(value[23]),
+                      "=f"(value[24]),  "=f"(value[25]),  "=f"(value[26]),  "=f"(value[27]),
+                      "=f"(value[28]),  "=f"(value[29]),  "=f"(value[30]),  "=f"(value[31])
+                    : "r"(value_buf_addr));
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(value[32]),  "=f"(value[33]),  "=f"(value[34]),  "=f"(value[35]),
+                      "=f"(value[36]),  "=f"(value[37]),  "=f"(value[38]),  "=f"(value[39]),
+                      "=f"(value[40]),  "=f"(value[41]),  "=f"(value[42]),  "=f"(value[43]),
+                      "=f"(value[44]),  "=f"(value[45]),  "=f"(value[46]),  "=f"(value[47]),
+                      "=f"(value[48]),  "=f"(value[49]),  "=f"(value[50]),  "=f"(value[51]),
+                      "=f"(value[52]),  "=f"(value[53]),  "=f"(value[54]),  "=f"(value[55]),
+                      "=f"(value[56]),  "=f"(value[57]),  "=f"(value[58]),  "=f"(value[59]),
+                      "=f"(value[60]),  "=f"(value[61]),  "=f"(value[62]),  "=f"(value[63])
+                    : "r"(value_buf_addr + 32));
+
+        // apply row scale to value
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          value[i] *= row_scale_inv_lambda;
+        }
+
+        // apply gate
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          value[i] *= gate[i];
+        }
 
         // f32 -> bf16
         #pragma unroll
-        for (int iter_pack = 0; iter_pack < CONFIG::BN >> 2; iter_pack++) {
-          nv_bfloat162 packed = __float22bfloat162_rn({mma[iter_pack * 2], mma[iter_pack * 2 + 1]});
-          mma_bf16[iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
+        for (int iter_pack = 0; iter_pack < CONFIG::BN >> 3; iter_pack++) {
+          nv_bfloat162 packed = __float22bfloat162_rn({value[iter_pack * 2], value[iter_pack * 2 + 1]});
+          value_bf16[iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
         }
       }
 
-      // tmem cols 128-255
+      // Z cols 64-128
       {
-        float mma[CONFIG::BN >> 1];
-        asm volatile("tcgen05.ld.sync.aligned.32x32b.x64.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
-                    : "=f"(mma[0]),   "=f"(mma[1]),   "=f"(mma[2]),   "=f"(mma[3]),
-                      "=f"(mma[4]),   "=f"(mma[5]),   "=f"(mma[6]),   "=f"(mma[7]),
-                      "=f"(mma[8]),   "=f"(mma[9]),   "=f"(mma[10]),  "=f"(mma[11]),
-                      "=f"(mma[12]),  "=f"(mma[13]),  "=f"(mma[14]),  "=f"(mma[15]),
-                      "=f"(mma[16]),  "=f"(mma[17]),  "=f"(mma[18]),  "=f"(mma[19]),
-                      "=f"(mma[20]),  "=f"(mma[21]),  "=f"(mma[22]),  "=f"(mma[23]),
-                      "=f"(mma[24]),  "=f"(mma[25]),  "=f"(mma[26]),  "=f"(mma[27]),
-                      "=f"(mma[28]),  "=f"(mma[29]),  "=f"(mma[30]),  "=f"(mma[31]),
-                      "=f"(mma[32]),  "=f"(mma[33]),  "=f"(mma[34]),  "=f"(mma[35]),
-                      "=f"(mma[36]),  "=f"(mma[37]),  "=f"(mma[38]),  "=f"(mma[39]),
-                      "=f"(mma[40]),  "=f"(mma[41]),  "=f"(mma[42]),  "=f"(mma[43]),
-                      "=f"(mma[44]),  "=f"(mma[45]),  "=f"(mma[46]),  "=f"(mma[47]),
-                      "=f"(mma[48]),  "=f"(mma[49]),  "=f"(mma[50]),  "=f"(mma[51]),
-                      "=f"(mma[52]),  "=f"(mma[53]),  "=f"(mma[54]),  "=f"(mma[55]),
-                      "=f"(mma[56]),  "=f"(mma[57]),  "=f"(mma[58]),  "=f"(mma[59]),
-                      "=f"(mma[60]),  "=f"(mma[61]),  "=f"(mma[62]),  "=f"(mma[63])
-                    : "r"(compute_pipe_addr + 128));
-        asm volatile("tcgen05.ld.sync.aligned.32x32b.x64.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
-                    : "=f"(mma[64]),  "=f"(mma[65]),  "=f"(mma[66]),  "=f"(mma[67]),
-                      "=f"(mma[68]),  "=f"(mma[69]),  "=f"(mma[70]),  "=f"(mma[71]),
-                      "=f"(mma[72]),  "=f"(mma[73]),  "=f"(mma[74]),  "=f"(mma[75]),
-                      "=f"(mma[76]),  "=f"(mma[77]),  "=f"(mma[78]),  "=f"(mma[79]),
-                      "=f"(mma[80]),  "=f"(mma[81]),  "=f"(mma[82]),  "=f"(mma[83]),
-                      "=f"(mma[84]),  "=f"(mma[85]),  "=f"(mma[86]),  "=f"(mma[87]),
-                      "=f"(mma[88]),  "=f"(mma[89]),  "=f"(mma[90]),  "=f"(mma[91]),
-                      "=f"(mma[92]),  "=f"(mma[93]),  "=f"(mma[94]),  "=f"(mma[95]),
-                      "=f"(mma[96]),  "=f"(mma[97]),  "=f"(mma[98]),  "=f"(mma[99]),
-                      "=f"(mma[100]), "=f"(mma[101]), "=f"(mma[102]), "=f"(mma[103]),
-                      "=f"(mma[104]), "=f"(mma[105]), "=f"(mma[106]), "=f"(mma[107]),
-                      "=f"(mma[108]), "=f"(mma[109]), "=f"(mma[110]), "=f"(mma[111]),
-                      "=f"(mma[112]), "=f"(mma[113]), "=f"(mma[114]), "=f"(mma[115]),
-                      "=f"(mma[116]), "=f"(mma[117]), "=f"(mma[118]), "=f"(mma[119]),
-                      "=f"(mma[120]), "=f"(mma[121]), "=f"(mma[122]), "=f"(mma[123]),
-                      "=f"(mma[124]), "=f"(mma[125]), "=f"(mma[126]), "=f"(mma[127])
-                    : "r"(compute_pipe_addr + 192));
+        float gate[CONFIG::BN >> 2];
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(gate[0]),   "=f"(gate[1]),   "=f"(gate[2]),   "=f"(gate[3]),
+                      "=f"(gate[4]),   "=f"(gate[5]),   "=f"(gate[6]),   "=f"(gate[7]),
+                      "=f"(gate[8]),   "=f"(gate[9]),   "=f"(gate[10]),  "=f"(gate[11]),
+                      "=f"(gate[12]),  "=f"(gate[13]),  "=f"(gate[14]),  "=f"(gate[15]),
+                      "=f"(gate[16]),  "=f"(gate[17]),  "=f"(gate[18]),  "=f"(gate[19]),
+                      "=f"(gate[20]),  "=f"(gate[21]),  "=f"(gate[22]),  "=f"(gate[23]),
+                      "=f"(gate[24]),  "=f"(gate[25]),  "=f"(gate[26]),  "=f"(gate[27]),
+                      "=f"(gate[28]),  "=f"(gate[29]),  "=f"(gate[30]),  "=f"(gate[31])
+                    : "r"(gate_buf_addr + 64));
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(gate[32]),  "=f"(gate[33]),  "=f"(gate[34]),  "=f"(gate[35]),
+                      "=f"(gate[36]),  "=f"(gate[37]),  "=f"(gate[38]),  "=f"(gate[39]),
+                      "=f"(gate[40]),  "=f"(gate[41]),  "=f"(gate[42]),  "=f"(gate[43]),
+                      "=f"(gate[44]),  "=f"(gate[45]),  "=f"(gate[46]),  "=f"(gate[47]),
+                      "=f"(gate[48]),  "=f"(gate[49]),  "=f"(gate[50]),  "=f"(gate[51]),
+                      "=f"(gate[52]),  "=f"(gate[53]),  "=f"(gate[54]),  "=f"(gate[55]),
+                      "=f"(gate[56]),  "=f"(gate[57]),  "=f"(gate[58]),  "=f"(gate[59]),
+                      "=f"(gate[60]),  "=f"(gate[61]),  "=f"(gate[62]),  "=f"(gate[63])
+                    : "r"(gate_buf_addr + 96));
+
+        float value[CONFIG::BN >> 2];
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(value[0]),   "=f"(value[1]),   "=f"(value[2]),   "=f"(value[3]),
+                      "=f"(value[4]),   "=f"(value[5]),   "=f"(value[6]),   "=f"(value[7]),
+                      "=f"(value[8]),   "=f"(value[9]),   "=f"(value[10]),  "=f"(value[11]),
+                      "=f"(value[12]),  "=f"(value[13]),  "=f"(value[14]),  "=f"(value[15]),
+                      "=f"(value[16]),  "=f"(value[17]),  "=f"(value[18]),  "=f"(value[19]),
+                      "=f"(value[20]),  "=f"(value[21]),  "=f"(value[22]),  "=f"(value[23]),
+                      "=f"(value[24]),  "=f"(value[25]),  "=f"(value[26]),  "=f"(value[27]),
+                      "=f"(value[28]),  "=f"(value[29]),  "=f"(value[30]),  "=f"(value[31])
+                    : "r"(value_buf_addr + 64));
+        asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
+                    : "=f"(value[32]),  "=f"(value[33]),  "=f"(value[34]),  "=f"(value[35]),
+                      "=f"(value[36]),  "=f"(value[37]),  "=f"(value[38]),  "=f"(value[39]),
+                      "=f"(value[40]),  "=f"(value[41]),  "=f"(value[42]),  "=f"(value[43]),
+                      "=f"(value[44]),  "=f"(value[45]),  "=f"(value[46]),  "=f"(value[47]),
+                      "=f"(value[48]),  "=f"(value[49]),  "=f"(value[50]),  "=f"(value[51]),
+                      "=f"(value[52]),  "=f"(value[53]),  "=f"(value[54]),  "=f"(value[55]),
+                      "=f"(value[56]),  "=f"(value[57]),  "=f"(value[58]),  "=f"(value[59]),
+                      "=f"(value[60]),  "=f"(value[61]),  "=f"(value[62]),  "=f"(value[63])
+                    : "r"(value_buf_addr + 96));
 
         // guarantee all prior tcgen05.ld operations have been executed
         asm volatile("tcgen05.wait::ld.sync.aligned;\n" ::: "memory");
@@ -506,11 +562,38 @@ __global__ void kernel(const __grid_constant__ globals g) {
           asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
         }
 
+        // apply row scale and change of base to gate
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          gate[i] *= row_scale_lambda;
+        }
+
+        // apply row scale to value
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          value[i] *= row_scale_inv_lambda;
+        }
+
+        // silu gate
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          float silu;
+          asm volatile("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(gate[i]));
+          asm volatile("rcp.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(silu + 1.0f));
+          gate[i] *= silu;
+        }
+
+        // apply gate
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i++) {
+          value[i] *= gate[i];
+        }
+
         // f32 -> bf16
         #pragma unroll
-        for (int iter_pack = 0; iter_pack < CONFIG::BN >> 2; iter_pack++) {
-          nv_bfloat162 packed = __float22bfloat162_rn({mma[iter_pack * 2], mma[iter_pack * 2 + 1]});
-          mma_bf16[(CONFIG::BN >> 2) + iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
+        for (int iter_pack = 0; iter_pack < CONFIG::BN >> 3; iter_pack++) {
+          nv_bfloat162 packed = __float22bfloat162_rn({value[iter_pack * 2], value[iter_pack * 2 + 1]});
+          value_bf16[(CONFIG::BN >> 3) + iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
         }
       }
 
@@ -538,7 +621,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t swizzle_addr = swizzle_base_addr + swizzle_offset;
           const uint32_t idx = stage_offset_idx + (n * 4);
           asm volatile("st.shared::cta.v4.b32 [%0], {%1, %2, %3, %4};\n"
-                      :: "r"(swizzle_addr), "r"(mma_bf16[idx]), "r"(mma_bf16[idx + 1]), "r"(mma_bf16[idx + 2]), "r"(mma_bf16[idx + 3]) : "memory");
+                      :: "r"(swizzle_addr), "r"(value_bf16[idx]), "r"(value_bf16[idx + 1]), "r"(value_bf16[idx + 2]), "r"(value_bf16[idx + 3]) : "memory");
         }
 
         // guarantee all st.shared::cta operations have been executed and are visible to every other thread in warpgroup
@@ -552,7 +635,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // issue tma store
           const uint32_t offset_col = task_offset_col + iter_stage;
           asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2, %3}], [%4], %5;\n"
-                      :: "l"((const void*)&g.d_tmap), "n"(0), "r"(offset_m), "r"(offset_col), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
+                      :: "l"((const void*)&g.z_tmap), "n"(0), "r"(offset_m), "r"(offset_col), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
 
           // commit tma
           asm volatile("cp.async.bulk.commit_group;\n");
@@ -618,8 +701,8 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 #include "sampler.cuh"
 
 template<typename CONFIG>
-__host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
-  std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
+__host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
+  std::cout << "Shape - Tokens: " << T << ", Model Dimension: " << D << ", MLP Intermediate Dimension: " << I << std::endl;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -627,49 +710,59 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = ((size_t(M) + N) * K * sizeof(__nv_bfloat16)) + (size_t(M) * N * sizeof(__nv_bfloat16));
+  const size_t size_x = size_t(T) * D;
+  const size_t size_wg = size_t(D) * I;
+  const size_t size_wu = size_t(D) * I;
+  const size_t size_z = size_t(T) * I;
+  const size_t size_row_scale = size_t(T);
+  const size_t cache_footprint = ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + (size_row_scale * sizeof(float));
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
-  std::vector<__nv_bfloat16*> a_ptrs(buf_count);
-  std::vector<__nv_bfloat16*> b_ptrs(buf_count);
-  std::vector<__nv_bfloat16*> d_ptrs(buf_count);
+  std::vector<__nv_bfloat16*> x_ptrs(buf_count);
+  std::vector<__nv_bfloat16*> wg_ptrs(buf_count);
+  std::vector<__nv_bfloat16*> wu_ptrs(buf_count);
+  std::vector<__nv_bfloat16*> z_ptrs(buf_count);
+  std::vector<float*> row_scale_ptrs(buf_count);
 
-  const size_t size_a = size_t(M) * K;
-  const size_t size_b = size_t(N) * K;
-  const size_t size_d = size_t(M) * N;
   for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaMalloc(&a_ptrs[i], size_a * sizeof(__nv_bfloat16)));
-    CHECK_CUDA(cudaMalloc(&b_ptrs[i], size_b * sizeof(__nv_bfloat16)));
-    CHECK_CUDA(cudaMalloc(&d_ptrs[i], size_d * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&wg_ptrs[i], size_wg * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&wu_ptrs[i], size_wu * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&row_scale_ptrs[i], size_row_scale * sizeof(float)));
   }
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
   for (size_t i = 0; i < buf_count; i++) {
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(a_ptrs[i], size_a, seed + i * 100, -1.0f, 1.0f);
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(b_ptrs[i], size_b, seed + i * 100 + 1, -1.0f, 1.0f);
-    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(d_ptrs[i], size_d, 0.0f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wg_ptrs[i], size_wg, seed + i * 100 + 1, -1.0f, 1.0f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wu_ptrs[i], size_wu, seed + i * 100 + 2, -1.0f, 1.0f);
+    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
+    util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + 3, 0.02f, 0.08f);
   }
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
   // prepare kernel inputs
-  constexpr uint32_t B_BOX_HEIGHT = CONFIG::BN >> 1;
-  std::vector<CUtensorMap> a_tmaps(buf_count);
-  std::vector<CUtensorMap> b_tmaps(buf_count);
-  std::vector<CUtensorMap> d_tmaps(buf_count);
+  constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+  std::vector<CUtensorMap> x_tmaps(buf_count);
+  std::vector<CUtensorMap> wg_tmaps(buf_count);
+  std::vector<CUtensorMap> wu_tmaps(buf_count);
+  std::vector<CUtensorMap> z_tmaps(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
-    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmaps[i], a_ptrs[i], M, K);
-    init_3d_tensor_map<B_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmaps[i], b_ptrs[i], N, K);
-    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmaps[i], d_ptrs[i], M, N);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, D);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], I, D);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], I, D);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, I);
   }
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{a_tmaps[i], b_tmaps[i], d_tmaps[i], M, N, K});
+    g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, D, I, row_scale_ptrs[i]});
   }
 
   // set kernel attributes
@@ -692,7 +785,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   CHECK_CUDA(cudaEventCreate(&stop));
 
   // prepare kernel launch config
-  const size_t num_tasks = size_d / CONFIG::TASK_SIZE;
+  const size_t num_tasks = size_z / CONFIG::TASK_SIZE;
   const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
   dim3 grid(num_clusters);
   dim3 block(CTA_SIZE);
@@ -747,7 +840,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   const double runtime_ms = double(ms) / benchmark_iters;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = uint64_t(2) * M * N * K;
+  const uint64_t flops = (uint64_t(2) * 2 * T * D * I);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -762,9 +855,11 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
   for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaFree(a_ptrs[i]));
-    CHECK_CUDA(cudaFree(b_ptrs[i]));
-    CHECK_CUDA(cudaFree(d_ptrs[i]));
+    CHECK_CUDA(cudaFree(x_ptrs[i]));
+    CHECK_CUDA(cudaFree(wg_ptrs[i]));
+    CHECK_CUDA(cudaFree(wu_ptrs[i]));
+    CHECK_CUDA(cudaFree(z_ptrs[i]));
+    CHECK_CUDA(cudaFree(row_scale_ptrs[i]));
   }
 }
 
@@ -784,26 +879,27 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_t M, uint32_t N, uint32_t K, cudaStream_t stream) {
+__host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_bfloat16* Z, uint32_t T, uint32_t D, uint32_t I, float* row_scale_ptr, cudaStream_t stream) {
   // prepare kernel inputs
-  CUtensorMap a_tmap;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmap, A, M, K);
+  CUtensorMap x_tmap;
+  CUtensorMap wg_tmap;
+  CUtensorMap wu_tmap;
+  CUtensorMap z_tmap;
+  
+  constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, D);
+  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, WG, I, D);
+  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, WU, I, D);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, Z, T, I);
 
-  CUtensorMap b_tmap;
-  constexpr uint32_t B_BOX_HEIGHT = CONFIG::BN >> 1;
-  init_3d_tensor_map<B_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmap, B, N, K);
-
-  CUtensorMap d_tmap;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmap, D, M, N);
-
-  globals g {a_tmap, b_tmap, d_tmap, M, N, K};
+  globals g {x_tmap, wg_tmap, wu_tmap, z_tmap, T, D, I, row_scale_ptr};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
   // prepare kernel launch config
-  const size_t num_tasks = (size_t(M) * N) / CONFIG::TASK_SIZE;
+  const size_t num_tasks = (size_t(T) * I) / CONFIG::TASK_SIZE;
   const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
   dim3 grid(num_clusters);
   dim3 block(CTA_SIZE);
@@ -816,30 +912,20 @@ __host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_
 }
 
 __host__
-void test_entrypoint(const at::Tensor& A, const at::Tensor& B, at::Tensor& D, uint32_t M, uint32_t N, uint32_t K) {
-  if (M == 1024 || M == 2048 || M == 4096) {
-    test<config<4, 2, 0, 0>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                             M, N, K, at::cuda::getCurrentCUDAStream());
-  } else if (M == 8192) {
-    test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                             M, N, K, at::cuda::getCurrentCUDAStream());
-  } else {
-    test<config<4, 2, 1, 8>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                             M, N, K, at::cuda::getCurrentCUDAStream());
-  }
-  
+void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z, uint32_t T, uint32_t D, uint32_t I, const at::Tensor& row_scale_ptr) {
+  test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
+                           reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
+                           reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
+                           reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
+                           T, D, I,
+                           row_scale_ptr.data_ptr<float>(),
+                           at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
-        pybind11::arg("A"), pybind11::arg("B"), pybind11::arg("D"),
-        pybind11::arg("M"), pybind11::arg("N"), pybind11::arg("K"));
+        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("Z"),
+        pybind11::arg("T"), pybind11::arg("D"), pybind11::arg("I"), pybind11::arg("row_scale_ptr"));
 }
 
 #endif
