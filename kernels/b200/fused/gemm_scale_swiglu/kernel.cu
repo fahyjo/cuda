@@ -396,10 +396,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t bitfield = 0xFFFF0000;
     uint32_t buf_idx = 0;
 
-    // create cache policy
-    uint64_t cache_policy;
-    constexpr float fraction = 1.0f;
-    asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
+    // create store cache policy
+    uint64_t store_cache_policy;
+    constexpr float store_fraction = 1.0f;
+    asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(store_cache_policy) : "f"(store_fraction));
+
+    // create row scale cache policy
+    uint64_t row_scale_cache_policy;
+    constexpr float row_scale_fraction = 1.0f;
+    asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;\n" : "=l"(row_scale_cache_policy) : "f"(row_scale_fraction));
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
@@ -409,7 +414,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       // load row scale
       const uint64_t row_scale_addr = row_scale_base_addr + ((offset_m + store_lane_id) * sizeof(float));
       float row_scale;
-      asm volatile("ld.global.b32 %0, [%1];\n" : "=f"(row_scale) : "l"(row_scale_addr) : "memory");
+      asm volatile("ld.global.nc.L1::evict_last.L2::cache_hint.b32 %0, [%1], %2;\n" : "=f"(row_scale) : "l"(row_scale_addr), "l"(row_scale_cache_policy) : "memory");
       const float row_scale_lambda = row_scale * CONFIG::LAMBDA;
       const float row_scale_inv_lambda = row_scale * CONFIG::INV_LAMBDA;
 
@@ -635,7 +640,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // issue tma store
           const uint32_t offset_col = task_offset_col + iter_stage;
           asm volatile("cp.async.bulk.tensor.3d.global.shared::cta.tile.bulk_group.L2::cache_hint [%0, {%1, %2, %3}], [%4], %5;\n"
-                      :: "l"((const void*)&g.z_tmap), "n"(0), "r"(offset_m), "r"(offset_col), "r"(store_buf_base_addr), "l"(cache_policy) : "memory");
+                      :: "l"((const void*)&g.z_tmap), "n"(0), "r"(offset_m), "r"(offset_col), "r"(store_buf_base_addr), "l"(store_cache_policy) : "memory");
 
           // commit tma
           asm volatile("cp.async.bulk.commit_group;\n");
@@ -885,7 +890,7 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_
   CUtensorMap wg_tmap;
   CUtensorMap wu_tmap;
   CUtensorMap z_tmap;
-  
+
   constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
   init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, D);
   init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, WG, I, D);
