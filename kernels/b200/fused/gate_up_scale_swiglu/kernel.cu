@@ -52,9 +52,6 @@ struct config {
   static constexpr uint32_t COMPUTE_PIPE_MBARS = COMPUTE_PIPE_DEPTH * 2;
   static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
 
-  static constexpr float LAMBDA = -1.4426950408889634f;
-  static constexpr float INV_LAMBDA = -0.6931471805599453f;
-
   // store pipe
   static constexpr uint32_t STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
   static constexpr uint32_t STORE_PIPE_OFFSET = LOAD_PIPE_OFFSET + (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE);
@@ -122,6 +119,44 @@ void mbarrier_try_wait(const uint32_t addr, const uint32_t phase) {
     "DONE:\n\t"
     "}\n\t"
     :: "r"(addr), "r"(phase), "r"(ticks)
+  );
+}
+
+__device__ __forceinline__
+float tanhh(const float x) {
+  float y;
+  asm("tanh.approx.f32 %0, %1;" : "=f"(y) : "f"(x));
+  return y;
+}
+
+__device__ __forceinline__
+void mul2(float &d0, float &d1, const float a0, const float a1, const float b0, const float b1) {
+  asm(
+    "{\n\t"
+    ".reg .b64 a, b, d;\n\t"
+    "mov.b64 a, {%2, %3};\n\t"
+    "mov.b64 b, {%4, %5};\n\t"
+    "mul.f32x2 d, a, b;\n\t"
+    "mov.b64 {%0, %1}, d;\n\t"
+    "}"
+    : "=f"(d0), "=f"(d1)
+    : "f"(a0), "f"(a1), "f"(b0), "f"(b1)
+  );
+}
+
+__device__ __forceinline__
+void fma2(float &d0, float &d1, const float a0, const float a1, const float b0, const float b1, const float c0, const float c1) {
+  asm(
+    "{\n\t"
+    ".reg .b64 a, b, c, d;\n\t"
+    "mov.b64 a, {%2, %3};\n\t"
+    "mov.b64 b, {%4, %5};\n\t"
+    "mov.b64 c, {%6, %7};\n\t"
+    "fma.rn.f32x2 d, a, b, c;\n\t"
+    "mov.b64 {%0, %1}, d;\n\t"
+    "}"
+    : "=f"(d0), "=f"(d1)
+    : "f"(a0), "f"(a1), "f"(b0), "f"(b1), "f"(c0), "f"(c1)
   );
 }
 
@@ -415,8 +450,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       const uint64_t row_scale_addr = row_scale_base_addr + ((offset_m + store_lane_id) * sizeof(float));
       float row_scale;
       asm volatile("ld.global.nc.L1::evict_last.L2::cache_hint.b32 %0, [%1], %2;\n" : "=f"(row_scale) : "l"(row_scale_addr), "l"(row_scale_cache_policy) : "memory");
-      const float row_scale_lambda = row_scale * CONFIG::LAMBDA;
-      const float row_scale_inv_lambda = row_scale * CONFIG::INV_LAMBDA;
+      const float row_scale_half = row_scale * 0.5f;
 
       // wait on compute mbarrier
       const uint32_t compute_mbar_addr = compute_pipe_mbar_addr;
@@ -452,21 +486,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       "=f"(gate[60]),  "=f"(gate[61]),  "=f"(gate[62]),  "=f"(gate[63])
                     : "r"(gate_buf_addr + 32));
 
-        // apply row scale and change of base to gate
-        #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          gate[i] *= row_scale_lambda;
-        }
-
-        // silu gate
-        #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          float silu;
-          asm volatile("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(gate[i]));
-          asm volatile("rcp.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(silu + 1.0f));
-          gate[i] *= silu;
-        }
-
         float value[CONFIG::BN >> 2];
         asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
                     : "=f"(value[0]),   "=f"(value[1]),   "=f"(value[2]),   "=f"(value[3]),
@@ -489,23 +508,36 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       "=f"(value[60]),  "=f"(value[61]),  "=f"(value[62]),  "=f"(value[63])
                     : "r"(value_buf_addr + 32));
 
+        // apply row scale and silu gate
+        // let h = gate * (row_scale / 2)
+        // then h * tanh(h) + h
+        // = h * (1 + tanh(h))
+        // = gate * row_scale * 0.5 * sigmoid(gate * row_scale / 2)
+        // = silu(gate * row_scale)
+        #pragma unroll
+        for (int i = 0; i < CONFIG::BN >> 2; i += 2) {
+          float h1, h2;
+          mul2(h1, h2, gate[i], gate[i+1], row_scale_half, row_scale_half);
+          fma2(gate[i], gate[i+1], h1, h2, tanhh(h1), tanhh(h2), h1, h2);
+        }
+
         // apply row scale to value
         #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          value[i] *= row_scale_inv_lambda;
+        for (int i = 0; i < CONFIG::BN >> 2; i += 2) {
+          mul2(value[i], value[i+1], value[i], value[i+1], row_scale, row_scale);
         }
 
         // apply gate
         #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          value[i] *= gate[i];
+        for (int i = 0; i < CONFIG::BN >> 2; i += 2) {
+          mul2(value[i], value[i+1], value[i], value[i+1], gate[i], gate[i+1]);
         }
 
         // f32 -> bf16
         #pragma unroll
-        for (int iter_pack = 0; iter_pack < CONFIG::BN >> 3; iter_pack++) {
-          nv_bfloat162 packed = __float22bfloat162_rn({value[iter_pack * 2], value[iter_pack * 2 + 1]});
-          value_bf16[iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
+        for (int i = 0; i < CONFIG::BN >> 3; i++) {
+          nv_bfloat162 packed = __float22bfloat162_rn({value[i * 2], value[i * 2 + 1]});
+          value_bf16[i] = *reinterpret_cast<uint32_t*>(&packed);
         }
       }
 
@@ -567,38 +599,36 @@ __global__ void kernel(const __grid_constant__ globals g) {
           asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
         }
 
-        // apply row scale and change of base to gate
+        // apply row scale and silu gate
+        // let h = gate * (row_scale / 2)
+        // then h * tanh(h) + h
+        // = h * (1 + tanh(h))
+        // = gate * row_scale * 0.5 * sigmoid(gate * row_scale / 2)
+        // = silu(gate * row_scale)
         #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          gate[i] *= row_scale_lambda;
+        for (int i = 0; i < CONFIG::BN >> 2; i += 2) {
+          float h1, h2;
+          mul2(h1, h2, gate[i], gate[i+1], row_scale_half, row_scale_half);
+          fma2(gate[i], gate[i+1], h1, h2, tanhh(h1), tanhh(h2), h1, h2);
         }
 
-        // apply row scale to value
+        // apply row scale to gate
         #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          value[i] *= row_scale_inv_lambda;
-        }
-
-        // silu gate
-        #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          float silu;
-          asm volatile("ex2.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(gate[i]));
-          asm volatile("rcp.approx.ftz.f32 %0, %1;\n" : "=f"(silu) : "f"(silu + 1.0f));
-          gate[i] *= silu;
+        for (int i = 0; i < CONFIG::BN >> 2; i += 2) {
+          mul2(gate[i], gate[i+1], gate[i], gate[i+1], row_scale, row_scale);
         }
 
         // apply gate
         #pragma unroll
-        for (int i = 0; i < CONFIG::BN >> 2; i++) {
-          value[i] *= gate[i];
+        for (int i = 0; i < CONFIG::BN >> 2; i += 2) {
+          mul2(value[i], value[i+1], value[i], value[i+1], gate[i], gate[i+1]);
         }
 
         // f32 -> bf16
         #pragma unroll
-        for (int iter_pack = 0; iter_pack < CONFIG::BN >> 3; iter_pack++) {
-          nv_bfloat162 packed = __float22bfloat162_rn({value[iter_pack * 2], value[iter_pack * 2 + 1]});
-          value_bf16[(CONFIG::BN >> 3) + iter_pack] = *reinterpret_cast<uint32_t*>(&packed);
+        for (int i = 0; i < CONFIG::BN >> 3; i++) {
+          nv_bfloat162 packed = __float22bfloat162_rn({value[i * 2], value[i * 2 + 1]});
+          value_bf16[(CONFIG::BN >> 3) + i] = *reinterpret_cast<uint32_t*>(&packed);
         }
       }
 
