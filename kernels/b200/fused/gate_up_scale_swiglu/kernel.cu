@@ -737,7 +737,7 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 
 template<typename CONFIG>
 __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
-  std::cout << "Shape - Tokens: " << T << ", Model Dimension: " << D << ", MLP Intermediate Dimension: " << I << std::endl;
+  std::cout << "Shape - Sequence Length: " << T << ", Hidden Dimension: " << D << ", MLP Intermediate Dimension: " << I << std::endl;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -875,7 +875,7 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   const double runtime_ms = double(ms) / benchmark_iters;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = (uint64_t(2) * 2 * T * D * I);
+  const uint64_t flops = uint64_t(2) * 2 * T * D * I;
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
