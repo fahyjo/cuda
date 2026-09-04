@@ -249,7 +249,46 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test() {
+__host__ void test(gate::test_params &gate_test_params, cudaStream_t stream) {
+  gate::test<typename CONFIG::GATE> gate_test;
+
+  // prepare kernel inputs
+  gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
+  globals g{gate_globals};
+
+  // set kernel attributes
+  constexpr int smem_size = CONFIG::SMEM_SIZE;
+  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
+
+  // prepare kernel launch config
+  dim3 grid(NUM_CLUSTERS);
+  dim3 block(CTA_SIZE);
+  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+
+  // launch kernel
+  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
+  CHECK_CUDA(cudaGetLastError());
+  CHECK_CUDA(cudaStreamSynchronize(stream));
+}
+
+__host__
+void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z, uint32_t T, uint32_t D, uint32_t I, const at::Tensor& row_scale_ptr) {
+  using gate_config = gate::config<4, 2, 1, 4>;
+  gate::test_params gate_test_params{
+    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
+    T, D, I,
+    row_scale_ptr.data_ptr<float>(),
+  };
+  test<config<gate_config>>(gate_test_params, at::cuda::getCurrentCUDAStream());
+}
+
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+  m.def("test_entrypoint", &test_entrypoint,
+        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("Z"),
+        pybind11::arg("T"), pybind11::arg("D"), pybind11::arg("I"), pybind11::arg("row_scale_ptr"));
 }
 
 #endif
