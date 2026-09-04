@@ -1,5 +1,7 @@
 #pragma once
 
+#include "macros.cuh"
+
 static constexpr uint32_t WARP_SIZE = 32;
 static constexpr uint32_t WARPGROUP_SIZE = WARP_SIZE * 4;
 static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 4;
@@ -73,6 +75,37 @@ void fma2(float &d0, float &d1, const float a0, const float a1, const float b0, 
     : "=f"(d0), "=f"(d1)
     : "f"(a0), "f"(a1), "f"(b0), "f"(b1), "f"(c0), "f"(c1)
   );
+}
+
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords_raster_order(uint32_t task_id, uint32_t task_grid_n) {
+  const uint32_t shift  = __ffs(task_grid_n) - 1;
+  const uint32_t task_m = task_id >> shift;
+  const uint32_t task_n = task_id & (task_grid_n - 1);
+  return {task_m, task_n};
+}
+
+template<uint32_t GROUP_SIZE>
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords_cta_swizzle(uint32_t task_id, uint32_t task_grid_m, uint32_t task_grid_n) {
+  const uint32_t tasks_per_group = task_grid_m * GROUP_SIZE;
+  const uint32_t group_idx = task_id / tasks_per_group;
+  const uint32_t local_group_idx = task_id % tasks_per_group;
+  const uint32_t local_group_size = std::min(GROUP_SIZE, task_grid_n - (group_idx * GROUP_SIZE));
+  const uint32_t task_row = local_group_idx / local_group_size;
+  const uint32_t task_col = (group_idx * GROUP_SIZE) + (local_group_idx % local_group_size);
+  const uint32_t task_m = group_idx % 2 == 0 ? task_row : task_grid_m - 1 - task_row;
+  return {task_m, task_col};
+}
+
+template<typename CONFIG>
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords(uint32_t task_id, uint32_t task_grid_m, uint32_t task_grid_n) {
+  if constexpr (CONFIG::TASK_MODE == 0) {
+    return compute_task_coords_raster_order(task_id, task_grid_n);
+  } else {
+    return compute_task_coords_cta_swizzle<CONFIG::GROUP_SIZE>(task_id, task_grid_m, task_grid_n);
+  }
 }
 
 __device__ __forceinline__
