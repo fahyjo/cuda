@@ -1,6 +1,10 @@
 #include <cuda.h>
 #include <cuda_bf16.h>
-#include "common.cuh"
+#include "../common.cuh"
+#include "macros.cuh"
+#include "util.cuh"
+
+namespace util = bench::util;
 
 namespace tasks::gate_up_scale_swiglu {
 
@@ -85,7 +89,10 @@ struct globals {
 
 template<typename CONFIG>
 __device__ __forceinline__
-void kernel(const globals &g) {
+void kernel(const globals &g, const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr) {
+  const uint32_t warpgroup_id = threadIdx.x / WARPGROUP_SIZE;
+  const uint32_t warp_id = threadIdx.x / WARP_SIZE;
+
   if (warpgroup_id == 0) {
     // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(40));
@@ -515,5 +522,104 @@ void kernel(const globals &g) {
     asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
   }
 }
+
+template<typename CONFIG>
+struct benchmark {
+  size_t size_x;
+  size_t size_wg;
+  size_t size_wu;
+  size_t size_z;
+  size_t size_row_scale;
+
+  std::vector<__nv_bfloat16*> x_ptrs;
+  std::vector<__nv_bfloat16*> wg_ptrs;
+  std::vector<__nv_bfloat16*> wu_ptrs;
+  std::vector<__nv_bfloat16*> z_ptrs;
+  std::vector<float*> row_scale_ptrs;
+
+  std::vector<CUtensorMap> x_tmaps;
+  std::vector<CUtensorMap> wg_tmaps;
+  std::vector<CUtensorMap> wu_tmaps;
+  std::vector<CUtensorMap> z_tmaps;
+
+  __host__
+  size_t cache_footprint(uint32_t T, uint32_t D, uint32_t I) {
+    size_x = size_t(T) * D;
+    size_wg = size_t(D) * I;
+    size_wu = size_t(D) * I;
+    size_z = size_t(T) * I;
+    size_row_scale = size_t(T);
+
+    return ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + (size_row_scale * sizeof(float));
+  }
+
+  __host__
+  void allocate_device_memory(size_t buf_count) {
+    x_ptrs.resize(buf_count);
+    wg_ptrs.resize(buf_count);
+    wu_ptrs.resize(buf_count);
+    z_ptrs.resize(buf_count);
+    row_scale_ptrs.resize(buf_count);
+
+    for (size_t i = 0; i < buf_count; i++) {
+      CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&wg_ptrs[i], size_wg * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&wu_ptrs[i], size_wu * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&row_scale_ptrs[i], size_row_scale * sizeof(float)));
+    }
+  }
+
+  template<uint64_t SEED>
+  __host__ void initialize_device_memory(size_t buf_count) {
+    for (size_t i = 0; i < buf_count; i++) {
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, SEED + i * 100, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wg_ptrs[i], size_wg, SEED + i * 100 + 1, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wu_ptrs[i], size_wu, SEED + i * 100 + 2, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
+      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, SEED + i * 100 + 3, 0.02f, 0.08f);
+    }
+  }
+
+  __host__
+  std::vector<globals> prepare_kernel_inputs(uint32_t T, uint32_t D, uint32_t I, size_t buf_count) {
+    x_tmaps.resize(buf_count);
+    wg_tmaps.resize(buf_count);
+    wu_tmaps.resize(buf_count);
+    z_tmaps.resize(buf_count);
+
+    constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+    for (size_t i = 0; i < buf_count; i++) {
+      init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, D);
+      init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], I, D);
+      init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], I, D);
+      init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, I);
+    }
+
+    std::vector<globals> g;
+    for (size_t i = 0; i < buf_count; i++) {
+      g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, D, I, row_scale_ptrs[i]});
+    }
+
+    return g;
+  }
+
+  __host__
+  uint64_t flops(uint32_t T, uint32_t D, uint32_t I) {
+    return uint64_t(2) * 2 * T * D * I;
+  }
+
+  __host__
+  void clean_up(size_t buf_count) {
+    for (size_t i = 0; i < buf_count; i++) {
+      // gate clean up
+      CHECK_CUDA(cudaFree(x_ptrs[i]));
+      CHECK_CUDA(cudaFree(wg_ptrs[i]));
+      CHECK_CUDA(cudaFree(wu_ptrs[i]));
+      CHECK_CUDA(cudaFree(z_ptrs[i]));
+      CHECK_CUDA(cudaFree(row_scale_ptrs[i]));
+    }
+  }
+};
 
 }
