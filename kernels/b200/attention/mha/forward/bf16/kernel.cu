@@ -2725,6 +2725,7 @@ __host__ void benchmark(uint32_t T) {
   std::vector<CUtensorMap> o_tmaps(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
     // v load is two 128b swizzles next to each other
+    // v buffer is 64 * 128 ^|
     init_3d_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmaps[i], q_ptrs[i], T, CONFIG::D);
     init_3d_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmaps[i], k_ptrs[i], T, CONFIG::D);
     init_3d_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmaps[i], v_ptrs[i], CONFIG::D, T);
