@@ -65,12 +65,11 @@ struct config {
   static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
   
   // tmem config
-  static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
   static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
   static constexpr uint32_t TMEM_COLS = 512;
 
   // totals
-  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + TMEM_DEALLOC_MBARS;
+  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS;
   static constexpr uint32_t SMEM_SIZE = (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE) + (STORE_WARPGROUPS * STORE_PIPE_DEPTH * STORE_PIPE_BUFFER_SIZE);
 };
 
@@ -216,9 +215,12 @@ void kernel(const globals &g, const uint32_t __smem_base_addr, const uint32_t __
         bitfield ^= (0x1 << 16);
       }
     }
+  } else if (warpgroup_id == 1) {
+    // relinquish registers
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
   } else {
     // request registers
-    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(232));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
 
     uint32_t cluster_id;
     asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
@@ -229,7 +231,7 @@ void kernel(const globals &g, const uint32_t __smem_base_addr, const uint32_t __
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
-    const uint32_t store_warpgroup_id = warpgroup_id - 1;
+    const uint32_t store_warpgroup_id = warpgroup_id - 2;
     const uint32_t store_warp_id = warp_id % 4;
     const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
 
@@ -619,6 +621,38 @@ struct benchmark {
       CHECK_CUDA(cudaFree(z_ptrs[i]));
       CHECK_CUDA(cudaFree(row_scale_ptrs[i]));
     }
+  }
+};
+
+struct test_params {
+  __nv_bfloat16* X;
+  __nv_bfloat16* WG;
+  __nv_bfloat16* WU;
+  __nv_bfloat16* Z;
+
+  uint32_t T;
+  uint32_t D;
+  uint32_t I;
+
+  float* row_scale_ptr;
+};
+
+template<typename CONFIG>
+struct test {
+  CUtensorMap x_tmap;
+  CUtensorMap wg_tmap;
+  CUtensorMap wu_tmap;
+  CUtensorMap z_tmap;
+
+  __host__
+  globals prepare_kernel_inputs(test_params &params) {
+    constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, params.X, params.T, params.D);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, params.WG, params.I, params.D);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, params.WU, params.I, params.D);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, params.Z, params.T, params.I);
+
+    return globals{x_tmap, wg_tmap, wu_tmap, z_tmap, params.T, params.D, params.I, params.row_scale_ptr};
   }
 };
 
