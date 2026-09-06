@@ -13,7 +13,7 @@ def bf16_ulp_diff(reference: torch.Tensor, actual: torch.Tensor) -> torch.Tensor
     return (reference_int - actual_int).abs()
 
 
-def check_correctness(reference: torch.Tensor, actual: torch.Tensor) -> None:
+def check_correctness(reference: torch.Tensor, actual: torch.Tensor, check_ulp: bool) -> None:
     reference_float = reference.float()
     actual_float = actual.float()
 
@@ -33,13 +33,13 @@ def check_correctness(reference: torch.Tensor, actual: torch.Tensor) -> None:
     print(f"Error Max: {error_max:.6e}")
     print(f"Rel Error: {rel_error:.6e}")
 
+    if check_ulp:
+        ulp = bf16_ulp_diff(reference, actual)
+        exact = (ulp == 0).float().mean().item()
+        within_one = (ulp <= 1).float().mean().item()
 
-    ulp = bf16_ulp_diff(reference, actual)
-    exact = (ulp == 0).float().mean().item()
-    within_one = (ulp <= 1).float().mean().item()
-
-    print(f"Exact: {exact:.6f}")
-    print(f"Within 1 ULP: {within_one:.6f}")
+        print(f"Exact: {exact:.6f}")
+        print(f"Within 1 ULP: {within_one:.6f}")
 
 
 def check_magnitude(reference: torch.Tensor, actual: torch.Tensor) -> None:
@@ -62,28 +62,27 @@ def test(T: int, D: int, I: int):
 
     # initialize inputs
     seed = 2024
-    X = torch.randn(T, D, generator=torch.Generator(device="cuda").manual_seed(seed), dtype=torch.bfloat16, device="cuda")
-    WG = torch.randn(I, D, generator=torch.Generator(device="cuda").manual_seed(seed + 1), dtype=torch.bfloat16, device="cuda")
-    WU = torch.randn(I, D, generator=torch.Generator(device="cuda").manual_seed(seed + 2), dtype=torch.bfloat16, device="cuda")
-    row_scale = ((torch.rand(T, generator=torch.Generator(device="cuda").manual_seed(seed + 3), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).float()
+    X = torch.randn(T, I, generator=torch.Generator(device="cuda").manual_seed(seed), dtype=torch.bfloat16, device="cuda")
+    WD = torch.randn(D, I, generator=torch.Generator(device="cuda").manual_seed(seed + 1), dtype=torch.bfloat16, device="cuda")
+    R = torch.randn(T, D, generator=torch.Generator(device="cuda").manual_seed(seed + 2), dtype=torch.bfloat16, device="cuda")
+    gamma = ((torch.rand(D, generator=torch.Generator(device="cuda").manual_seed(seed + 3), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).float()
+    
 
     # compute reference / actual
-    X_f = X.float()
-    XG = (X_f @ WG.float().T) * row_scale[:, None]
-    XU = (X_f @ WU.float().T) * row_scale[:, None]
-    Z_reference = (torch.nn.functional.silu(XG) * XU).bfloat16()
-    Z_actual = torch.full((T, I), float("nan"), dtype=torch.bfloat16, device="cuda")
-    test_entrypoint(X, WG, WU, Z_actual, T, D, I, row_scale)
+    XD = (X.float() @ WD.float().T) + R.float()
+    Z_reference = (XD * gamma).bfloat16()
+    Z_actual = torch.full((T, D), float("nan"), dtype=torch.bfloat16, device="cuda")
+    ss_reference = (XD**2).reshape(T // 128, 128, D // 256, 256).sum(-1).permute(0, 2, 1).reshape(-1)
+    ss_actual = torch.full((T * D // 256,), float("nan"), dtype=torch.float32, device="cuda")
+    test_entrypoint(X, WD, R, Z_actual, gamma, ss_actual, T, D, I)
     torch.cuda.synchronize()
 
     # validate
     check_magnitude(Z_reference, Z_actual)
-    check_correctness(Z_reference, Z_actual)
+    check_correctness(Z_reference, Z_actual, True)
+    check_magnitude(ss_reference, ss_actual)
+    check_correctness(ss_reference, ss_actual, False)
 
 
 if __name__ == "__main__":
-    # test(1024, 1024, 1024)
-    # test(2048, 2048, 2048)
-    # test(4096, 4096, 4096)
     test(8192, 8192, 8192)
-    # test(16384, 16384, 16384)
