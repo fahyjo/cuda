@@ -752,10 +752,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
         }
 
         // compute squared-sum
-        float ss0 = down[0] * down[0];
-        float ss1 = down[1] * down[1];
-        float ss2 = down[2] * down[2];
-        float ss3 = down[3] * down[3];
+        float ss0, ss1, ss2, ss3;
+        mul2(ss0, ss1, down[0], down[1], down[0], down[1]);
+        mul2(ss2, ss3, down[2], down[3], down[2], down[3]);
         #pragma unroll
         for (int i = 4; i < CONFIG::STORE_TMA_K; i += 4) {
           fma2(ss0, ss1, down[i], down[i+1], down[i], down[i+1], ss0, ss1);
