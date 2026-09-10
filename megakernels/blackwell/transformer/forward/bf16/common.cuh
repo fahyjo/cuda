@@ -47,6 +47,21 @@ float tanhh(const float x) {
 }
 
 __device__ __forceinline__
+void add2(float &d0, float &d1, const float a0, const float a1, const float b0, const float b1) {
+  asm(
+    "{\n\t"
+    ".reg .b64 a, b, d;\n\t"
+    "mov.b64 a, {%2, %3};\n\t"
+    "mov.b64 b, {%4, %5};\n\t"
+    "add.f32x2 d, a, b;\n\t"
+    "mov.b64 {%0, %1}, d;\n\t"
+    "}"
+    : "=f"(d0), "=f"(d1)
+    : "f"(a0), "f"(a1), "f"(b0), "f"(b1)
+  );
+}
+
+__device__ __forceinline__
 void mul2(float &d0, float &d1, const float a0, const float a1, const float b0, const float b1) {
   asm(
     "{\n\t"
