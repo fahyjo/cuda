@@ -250,7 +250,7 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
   const size_t cache_footprint = gate_bench.cache_footprint(T, D, I) + down_bench.cache_footprint(T, D, I);
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
-  const size_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
+  const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
   const size_t size_task_status = T / CONFIG::GATE::BM;
@@ -306,8 +306,8 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
   // iters
-  constexpr size_t warmup_iters = 250;
-  constexpr size_t benchmark_iters = 100;
+  constexpr size_t warmup_iters = 1000;
+  constexpr size_t benchmark_iters = 500;
 
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
@@ -334,7 +334,7 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   CHECK_CUDA(cudaGraphUpload(benchmark_exec, stream));
 
   // sample warmup and benchmark windows
-  Sampler sampler(0, std::chrono::microseconds(500));
+  Sampler sampler(0, std::chrono::milliseconds(50));
   sampler.start();
 
   // warmup
