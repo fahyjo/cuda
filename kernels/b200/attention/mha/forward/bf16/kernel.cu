@@ -2731,7 +2731,7 @@ __host__ void benchmark(uint32_t T) {
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
   const size_t cache_footprint = size_t(4) * T * CONFIG::D * sizeof(__nv_bfloat16);
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
-  const size_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
+  const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
   std::vector<__nv_bfloat16*> q_ptrs(buf_count);
@@ -2832,7 +2832,7 @@ __host__ void benchmark(uint32_t T) {
   CHECK_CUDA(cudaGraphUpload(benchmark_exec, stream));
 
   // sample warmup and benchmark windows
-  Sampler sampler(0, std::chrono::microseconds(500));
+  Sampler sampler(0, std::chrono::milliseconds(50));
   sampler.start();
 
   // warmup
