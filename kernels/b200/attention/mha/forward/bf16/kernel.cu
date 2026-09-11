@@ -168,6 +168,9 @@ struct config {
     // softmax - store warpgroup barriers
     static constexpr uint32_t STORE_PAYLOAD_EMPTY_BARRIER = 11;
     static constexpr uint32_t STORE_PAYLOAD_FULL_BARRIER = 12;
+
+    // totals
+    static constexpr uint32_t SMEM_SIZE = (CORRECTION_PAYLOAD_PIPE_DEPTH * CORRECTION_PAYLOAD_PIPE_BUFFER_SIZE) + (STORE_PAYLOAD_PIPE_DEPTH * STORE_PAYLOAD_PIPE_BUFFER_SIZE);
   };
 
   // tmem config
@@ -322,7 +325,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const uint32_t p_pipe_mbar_addr = __mbar_base_addr + CONFIG::O::P_PIPE_MBAR_OFFSET;
     const uint32_t v_pipe_mbar_addr = __mbar_base_addr + CONFIG::O::V_PIPE_MBAR_OFFSET;
     const uint32_t o_pipe_mbar_addr = __mbar_base_addr + CONFIG::O::O_PIPE_MBAR_OFFSET;
-    const uint32_t tmem_dealloc_mbar_addr = __smem_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
+    const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
 
     // initialize q load pipe mbarriers
     #pragma unroll
@@ -547,6 +550,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
       const uint32_t v_pipe_addr = __smem_base_addr + CONFIG::O::V_PIPE_OFFSET;
       const uint32_t v_pipe_mbar_addr = __mbar_base_addr + CONFIG::O::V_PIPE_MBAR_OFFSET;
 
+      const uint32_t offset_n = cta_rank * (CONFIG::O::BN >> 1);
+
       for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
         const uint32_t task_start_m = task_id * CONFIG::O::TASK_HEIGHT;
         const uint32_t task_finish_m = task_start_m + CONFIG::O::TASK_HEIGHT;
@@ -566,7 +571,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // cta 0 and cta 1 execute complete-tx operation on cta 0 v tma mbarrier
           const uint32_t v_buf_addr = v_pipe_addr + (v_buf_idx * CONFIG::O::V_PIPE_BUFFER_SIZE);
           asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                      :: "r"(v_buf_addr), "l"((const void*)&g.v_tmap), "r"(0), "r"(0), "r"(iter_k), "r"(v_tma_mbar_addr), "l"(v_cache_policy) : "memory");
+                      :: "r"(v_buf_addr), "l"((const void*)&g.v_tmap), "r"(0), "r"(offset_n), "r"(iter_k * 2), "r"(v_tma_mbar_addr), "l"(v_cache_policy) : "memory");
 
           // flip v mma phase when cycle through v pipe buffers
           v_buf_idx = (v_buf_idx + 1) % CONFIG::O::V_PIPE_DEPTH;
@@ -591,6 +596,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         const uint32_t task_start_m = task_id * CONFIG::O::TASK_HEIGHT;
         const uint32_t task_finish_m = task_start_m + CONFIG::O::TASK_HEIGHT;
         const uint32_t num_s_tiles = (task_finish_m + (CONFIG::S::BN - 1)) / CONFIG::S::BN;
+        const uint32_t q_pipe_mbar_offset = ((bitfield >> 2) & 0x1) * CONFIG::S::Q_MMA_PIPE_DEPTH * 16;
         const uint32_t q_pipe_offset = ((bitfield >> 2) & 0x1) * CONFIG::S::Q_MMA_PIPE_DEPTH * CONFIG::S::Q_PIPE_BUFFER_SIZE;
 
         // unroll first s tile
@@ -605,7 +611,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           #pragma unroll
           for (int iter_k = 0; iter_k < CONFIG::S::GRID_K; iter_k++) {
             // wait on q tma mbarrier
-            const uint32_t q_tma_mbar_addr = q_pipe_mbar_addr + (q_buf_idx * 16);
+            const uint32_t q_tma_mbar_addr = q_pipe_mbar_addr + q_pipe_mbar_offset + (q_buf_idx * 16);
             mbarrier_try_wait(q_tma_mbar_addr, bitfield & 0x1);
 
             // wait on k tma mbarrier
@@ -650,11 +656,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
               bitfield ^= (0x1 << 1);
             }
 
-            // flip q tma phase when cycle through q pipe buffers
+            // cycle through q pipe buffers
             q_buf_idx = (q_buf_idx + 1) % CONFIG::S::Q_MMA_PIPE_DEPTH;
-            if (q_buf_idx == 0) {
-              bitfield ^= 0x1;
-            }
           }
 
           // cta 0 executes final mbarrier arrive operation on cta 0 and cta 1 s compute mbarrier
@@ -728,6 +731,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // flip task parity
         bitfield ^= (0x1 << 2);
+
+        // flip q tma phase after every odd task
+        bitfield ^= !((bitfield >> 2) & 0x1);
       }
     } else if (cta_rank == 0 && warp_id == 3 && elect_thread()) {
       uint32_t p_buf_idx = 0;
@@ -2351,11 +2357,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
     
     const uint32_t num_tasks = g.T / CONFIG::O::TASK_HEIGHT;
 
+    uint32_t bitfield = 0xFFFF0000u;
     uint32_t p_buf_idx = 0;
 
     const uint32_t o_pipe_addr = __tmem_base_addr + CONFIG::O::O_PIPE_OFFSET + (((cta_rank * 128) + (correction_warp_id * 32)) << 16);
-
-    const uint32_t o_pipe_mbar_addr = __mbar_base_addr + CONFIG::O::O_PIPE_MBAR_OFFSET;
     const uint32_t p_pipe_mbar_addr = __mbar_base_addr + CONFIG::O::P_PIPE_MBAR_OFFSET;
 
     const uint32_t correction_payload_empty_barrier = CONFIG::SOFTMAX::CORRECTION_PAYLOAD_EMPTY_BARRIER + correction_warp_id;
@@ -2369,10 +2374,28 @@ __global__ void kernel(const __grid_constant__ globals g) {
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const uint32_t task_start_m = task_id * CONFIG::O::TASK_HEIGHT;
       const uint32_t task_finish_m = task_start_m + CONFIG::O::TASK_HEIGHT;
-      const uint32_t num_p_tiles = (task_finish_m + (CONFIG::S::BN - 1)) / CONFIG::O::BK;
+      const uint32_t num_p_tiles = (task_finish_m + (CONFIG::O::BK - 1)) / CONFIG::O::BK;
+
+      // unroll first p tile
+      {
+        // wait on warp softmax-correction payload full barrier
+        asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(correction_payload_full_barrier), "n"(2 * WARP_SIZE) : "memory");
+
+        // arrive on warp softmax-correction payload empty barrier
+        asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_empty_barrier), "n"(2 * WARP_SIZE) : "memory");
+
+        // cta 0 and cta 1 arrive on cta 0 p softmax mbarrier
+        if (elect_thread()) {
+          const uint32_t p_softmax_mbar_addr = (p_pipe_mbar_addr + (p_buf_idx * 16)) & 0xFEFFFFFF;
+          asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(p_softmax_mbar_addr) : "memory");
+        }
+
+        // cycle between p pipe buffers
+        p_buf_idx ^= 1;
+      }
 
       #pragma unroll 1
-      for (int iter_p = 0; iter_p < num_p_tiles; iter_p++) {
+      for (int iter_p = 1; iter_p < num_p_tiles; iter_p++) {
         // wait on warp softmax-correction payload full barrier
         asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(correction_payload_full_barrier), "n"(2 * WARP_SIZE) : "memory");
 
@@ -2386,6 +2409,13 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // conditional rescale
         const bool lane_rescale = rescale_factor != 1.0f;
         const bool warp_rescale = __any_sync(0xffffffffu, lane_rescale);
+
+        // wait on p mma mbarrier
+        const uint32_t p_mma_mbar_addr = p_pipe_mbar_addr + ((p_buf_idx ^ 1) * 16) + 8;
+        mbarrier_try_wait(p_mma_mbar_addr, bitfield & 0x1);
+
+        // guarantee all subsequent tcgen05.ld operations are ordered after all prior tcgen05.mma operations
+        asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
 
         if (warp_rescale) {
           #pragma unroll
@@ -2450,14 +2480,21 @@ __global__ void kernel(const __grid_constant__ globals g) {
           asm volatile("tcgen05.fence::before_thread_sync;\n" ::: "memory");
         }
 
+        // cta 0 and cta 1 arrive on cta 0 p softmax mbarrier
         if (elect_thread()) {
           const uint32_t p_softmax_mbar_addr = (p_pipe_mbar_addr + (p_buf_idx * 16)) & 0xFEFFFFFF;
           asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(p_softmax_mbar_addr) : "memory");
         }
 
-        // cycle through p pipe buffers
-        p_buf_idx = (p_buf_idx + 1) % CONFIG::O::P_PIPE_DEPTH;
+        // flip p mma phase when cycle between p pipe buffers
+        p_buf_idx ^= 1;
+        if (p_buf_idx == 1) {
+          bitfield ^= 0x1;
+        }
       }
+
+      // flip p mma phase (do not wait on last o mma mbarrier and therefore must manually flip mma phase)
+      bitfield ^= 0x1;
     }
   } else {
     // request registers
@@ -2517,6 +2554,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       const uint32_t compute_mbar_addr = o_pipe_mbar_addr;
       mbarrier_try_wait(compute_mbar_addr, bitfield & 0x1);
 
+      // guarantee all subsequent tcgen05.ld operations are ordered after all prior tcgen05.mma operations
+      asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
+
       // tmem -> rmem
       float o[CONFIG::O::BN];
       asm volatile("tcgen05.ld.sync.aligned.32x32b.x64.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63}, [%64];\n"
@@ -2545,7 +2585,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
                     "=f"(o[80]),  "=f"(o[81]),  "=f"(o[82]),  "=f"(o[83]),
                     "=f"(o[84]),  "=f"(o[85]),  "=f"(o[86]),  "=f"(o[87]),
                     "=f"(o[88]),  "=f"(o[89]),  "=f"(o[90]),  "=f"(o[91]),
-                    "=f"(o[92]),  "=f"(o[93]),  "=f"(o[94]),  "=f"(o[95])
+                    "=f"(o[92]),  "=f"(o[93]),  "=f"(o[94]),  "=f"(o[95]),
                     "=f"(o[96]),  "=f"(o[97]),  "=f"(o[98]),  "=f"(o[99]),
                     "=f"(o[100]), "=f"(o[101]), "=f"(o[102]), "=f"(o[103]),
                     "=f"(o[104]), "=f"(o[105]), "=f"(o[106]), "=f"(o[107]),
@@ -2627,6 +2667,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
       // flip o compute phase
       bitfield ^= 0x1;
+
+      // wait for all open, committed tma groups to complete
+      asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
     }
 
     if (store_warp_id == 0) {
@@ -2645,14 +2688,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
   }
 }
 
-template<uint32_t BOX_HEIGHT, uint32_t BOX_WIDTH, CUtensorMapSwizzle SWIZZLE>
+template<uint32_t BOX_HEIGHT, uint32_t BOX_WIDTH, CUtensorMapSwizzle SWIZZLE, uint32_t BOX_TILES = 1>
 __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t global_height, uint64_t global_width) {
   constexpr uint32_t tensor_rank = 3;
 
   const uint64_t global_dim[tensor_rank] = {uint64_t(BOX_WIDTH), global_height, global_width / uint64_t(BOX_WIDTH)};
   const uint64_t global_strides[tensor_rank-1] = {global_width * sizeof(__nv_bfloat16), uint64_t(BOX_WIDTH) * sizeof(__nv_bfloat16)};
 
-  const uint32_t box_dim[tensor_rank] = {BOX_WIDTH, BOX_HEIGHT, 1};
+  const uint32_t box_dim[tensor_rank] = {BOX_WIDTH, BOX_HEIGHT, BOX_TILES};
   const uint32_t element_strides[tensor_rank] = {1, 1, 1};
 
   CHECK_CU(cuTensorMapEncodeTiled(
@@ -2719,16 +2762,15 @@ __host__ void benchmark(uint32_t T) {
   // prepare kernel inputs
   constexpr uint32_t K_BOX_HEIGHT = CONFIG::S::BN >> 1;
   constexpr uint32_t V_BOX_HEIGHT = CONFIG::O::BN >> 1;
+  constexpr uint32_t V_BOX_TILES = 2;
   std::vector<CUtensorMap> q_tmaps(buf_count);
   std::vector<CUtensorMap> k_tmaps(buf_count);
   std::vector<CUtensorMap> v_tmaps(buf_count);
   std::vector<CUtensorMap> o_tmaps(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
-    // v load is two 128b swizzles next to each other
-    // v buffer is 64 * 128 ^|
     init_3d_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmaps[i], q_ptrs[i], T, CONFIG::D);
     init_3d_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmaps[i], k_ptrs[i], T, CONFIG::D);
-    init_3d_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmaps[i], v_ptrs[i], CONFIG::D, T);
+    init_3d_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, V_BOX_TILES>(&v_tmaps[i], v_ptrs[i], CONFIG::D, T);
     init_3d_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmaps[i], o_ptrs[i], T, CONFIG::D);
   }
 
@@ -2738,7 +2780,7 @@ __host__ void benchmark(uint32_t T) {
   }
 
   // set kernel attributes
-  constexpr int smem_size = CONFIG::S::SMEM_SIZE + CONFIG::O::SMEM_SIZE;
+  constexpr int smem_size = CONFIG::S::SMEM_SIZE + CONFIG::O::SMEM_SIZE + CONFIG::SOFTMAX::SMEM_SIZE;
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
   // create cuda stream
@@ -2812,7 +2854,7 @@ __host__ void benchmark(uint32_t T) {
   const double runtime_ms = double(ms) / benchmark_iters;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = (uint64_t(2) * T * CONFIG::D * T) + (uint64_t(2) * T * T * CONFIG::D);
+  const uint64_t flops = (uint64_t(2) * 2 * T * T * CONFIG::D);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -2836,7 +2878,7 @@ __host__ void benchmark(uint32_t T) {
 
 __host__
 int main() {
-  benchmark<config<8.0f, 10>>(8192);
+  benchmark<config<8.0f, 10>>(32768);
 }
 
 #else
