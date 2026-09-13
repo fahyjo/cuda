@@ -29,6 +29,7 @@ test_image = (
   .add_local_file("tasks/gate_up_scale_swiglu.cuh", f"{REMOTE_DIR}/tasks/gate_up_scale_swiglu.cuh")
   .add_local_file("test.py", f"{REMOTE_DIR}/test.py")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
+  .add_local_dir(f"{REPO_ROOT}/testing", f"{REMOTE_DIR}/testing")
 )
 app = modal.App(name="b200-transformer-fwd")
 

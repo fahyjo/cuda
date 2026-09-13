@@ -23,6 +23,7 @@ test_image = (
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
   .add_local_file("test.py", f"{REMOTE_DIR}/test.py")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
+  .add_local_dir(f"{REPO_ROOT}/testing", f"{REMOTE_DIR}/testing")
 )
 app = modal.App(name="b200-gate-up-scale-swiglu")
 
