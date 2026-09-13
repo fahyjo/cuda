@@ -128,7 +128,7 @@ struct config {
   };
 
   struct SOFTMAX {
-    static constexpr float LAMBDA = 1.4426950408889634f;
+    static constexpr float LAMBDA = 1.4426950408889634f / 11.313708498984761f;
     static constexpr float RESCALE_THRESHOLD = _RESCALE_THRESHOLD;
     static constexpr uint32_t APPROX_PERCENT = _APPROX_PERCENT;
 
@@ -2887,11 +2887,55 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test() {}
+__host__ void test(__nv_bfloat16* Q, __nv_bfloat16* K, __nv_bfloat16* V, __nv_bfloat16* O, uint32_t T, cudaStream_t stream) {
+  // prepare kernel inputs
+  CUtensorMap q_tmap;
+  init_3d_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmap, Q, T, CONFIG::D);
+
+  CUtensorMap k_tmap;
+  constexpr uint32_t K_BOX_HEIGHT = CONFIG::S::BN >> 1;
+  init_3d_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmap, K, T, CONFIG::D);
+
+  CUtensorMap v_tmap;
+  constexpr uint32_t V_BOX_HEIGHT = CONFIG::O::BN >> 1;
+  constexpr uint32_t V_BOX_TILES = 2;
+  init_3d_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, V_BOX_TILES>(&v_tmap, V, CONFIG::D, T);
+
+  CUtensorMap o_tmap;
+  init_3d_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmap, O, T, CONFIG::D);
+
+  globals g{q_tmap, k_tmap, v_tmap, o_tmap, T};
+
+  // set kernel attributes
+  constexpr int smem_size = CONFIG::S::SMEM_SIZE + CONFIG::O::SMEM_SIZE + CONFIG::SOFTMAX::SMEM_SIZE;
+  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
+
+  // prepare kernel launch config
+  const size_t num_tasks = size_t(T) / CONFIG::O::TASK_HEIGHT;
+  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
+  dim3 grid(num_clusters);
+  dim3 block(CTA_SIZE);
+  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+
+  // launch kernel
+  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
+  CHECK_CUDA(cudaGetLastError());
+  CHECK_CUDA(cudaStreamSynchronize(stream));
+}
 
 __host__
-void test_entrypoint() {}
+void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O, uint32_t T) {
+  test<config<0.0f, 10>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+                         reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
+                         reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
+                         reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+                         T,
+                         at::cuda::getCurrentCUDAStream());
+}
 
-PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {}
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+  m.def("test_entrypoint", &test_entrypoint,
+        pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"), pybind11::arg("T"));
+}
 
 #endif
