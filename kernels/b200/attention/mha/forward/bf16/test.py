@@ -13,11 +13,9 @@ def bf16_ulp_diff(reference: torch.Tensor, actual: torch.Tensor) -> torch.Tensor
     return (reference_int - actual_int).abs()
 
 
-def check_correctness(reference: torch.Tensor, actual: torch.Tensor) -> None:
+def check_correctness(reference: torch.Tensor, actual: torch.Tensor, check_ulp: bool) -> None:
     reference_float = reference.float()
     actual_float = actual.float()
-
-    assert not torch.isnan(actual_float).any(), "kernel out contains NaN"
 
     diff = (reference_float - actual_float).abs()
     diff_sum = diff.sum()
@@ -33,13 +31,13 @@ def check_correctness(reference: torch.Tensor, actual: torch.Tensor) -> None:
     print(f"Error Max: {error_max:.6e}")
     print(f"Rel Error: {rel_error:.6e}")
 
+    if check_ulp:
+        ulp = bf16_ulp_diff(reference, actual)
+        exact = (ulp == 0).float().mean().item()
+        within_one = (ulp <= 1).float().mean().item()
 
-    ulp = bf16_ulp_diff(reference, actual)
-    exact = (ulp == 0).float().mean().item()
-    within_one = (ulp <= 1).float().mean().item()
-
-    print(f"Exact: {exact:.6f}")
-    print(f"Within 1 ULP: {within_one:.6f}")
+        print(f"Exact: {exact:.6f}")
+        print(f"Within 1 ULP: {within_one:.6f}")
 
 
 def check_magnitude(reference: torch.Tensor, actual: torch.Tensor) -> None:
@@ -57,33 +55,30 @@ def check_magnitude(reference: torch.Tensor, actual: torch.Tensor) -> None:
     print(f"Ref Max: {ref_max:.6e}")
 
 
-def test(T: int, D: int, I: int):
-    print(f"Shape - Tokens: {T}, Model Dimension: {D}, MLP Intermediate Dimension: {I}")
+def test(T: int, HEAD_DIM: int):
+    print(f"Sequence Length: {T}, Head Dim: {HEAD_DIM}")
 
     # initialize inputs
     seed = 2024
-    X = torch.randn(T, D, generator=torch.Generator(device="cuda").manual_seed(seed), dtype=torch.bfloat16, device="cuda")
-    WG = torch.randn(I, D, generator=torch.Generator(device="cuda").manual_seed(seed + 1), dtype=torch.bfloat16, device="cuda")
-    WU = torch.randn(I, D, generator=torch.Generator(device="cuda").manual_seed(seed + 2), dtype=torch.bfloat16, device="cuda")
-    row_scale = ((torch.rand(T, generator=torch.Generator(device="cuda").manual_seed(seed + 3), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).float()
+    Q = torch.randn(T, HEAD_DIM, generator=torch.Generator(device="cuda").manual_seed(seed), dtype=torch.bfloat16, device="cuda")
+    K = torch.randn(T, HEAD_DIM, generator=torch.Generator(device="cuda").manual_seed(seed + 1), dtype=torch.bfloat16, device="cuda")
+    V = torch.randn(HEAD_DIM, T, generator=torch.Generator(device="cuda").manual_seed(seed + 2), dtype=torch.bfloat16, device="cuda")
+    scale = 1 / (HEAD_DIM ** 0.5)
 
     # compute reference / actual
-    X_f = X.float()
-    XG = (X_f @ WG.float().T) * row_scale[:, None]
-    XU = (X_f @ WU.float().T) * row_scale[:, None]
-    Z_reference = (torch.nn.functional.silu(XG) * XU).bfloat16()
-    Z_actual = torch.full((T, I), float("nan"), dtype=torch.bfloat16, device="cuda")
-    test_entrypoint(X, WG, WU, Z_actual, T, D, I, row_scale)
+    S = (Q.float() @ K.float().T) * scale
+    S.masked_fill_(torch.ones(T, T, dtype=torch.bool, device="cuda").triu(1), float("-inf"))
+    P = torch.softmax(S, dim=-1)
+    O_reference = (P @ V.float().T).bfloat16()
+    O_actual = torch.full((T, HEAD_DIM), float("nan"), dtype=torch.bfloat16, device="cuda")
+    test_entrypoint(Q, K, V, O_actual, T)
     torch.cuda.synchronize()
 
     # validate
-    check_magnitude(Z_reference, Z_actual)
-    check_correctness(Z_reference, Z_actual)
+    assert not torch.isnan(O_actual).any(), "kernel out contains NaN"
+    check_magnitude(O_reference, O_actual)
+    check_correctness(O_reference, O_actual, True)
 
 
 if __name__ == "__main__":
-    # test(1024, 1024, 1024)
-    # test(2048, 2048, 2048)
-    # test(4096, 4096, 4096)
-    test(8192, 8192, 8192)
-    # test(16384, 16384, 16384)
+    test(32768, 128)
