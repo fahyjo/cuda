@@ -1,7 +1,7 @@
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/code -w /code/kernels/b200/attention/mha/forward/bf16/ $(DOCKER_IMAGE)
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/code -w /code/kernels/b200/attention/mha/forward/bf16/baselines/cudnn $(DOCKER_IMAGE)
     ROOT := /code
 else
     CMD_PREFIX :=
@@ -22,7 +22,14 @@ NVCCFLAGS += --expt-extended-lambda --expt-relaxed-constexpr
 NVCCFLAGS += -Xnvlink=--verbose -Xptxas=--verbose -Xptxas=--warn-on-spills
 NVCCFLAGS += -gencode arch=compute_100a,code=sm_100a
 NVCCFLAGS += -I$(ROOT)/benchmark
+
+CUDNN_DIR = $(shell $(PYTHON) -c "import nvidia.cudnn; print(list(nvidia.cudnn.__path__)[0])")
+CUDNN_FE_INCLUDES = $(shell $(PYTHON) -c "import sysconfig, os; print(os.path.join(sysconfig.get_paths()['purelib'], 'include'))")
+NVCCFLAGS += -I$(CUDNN_DIR)/include -I$(CUDNN_FE_INCLUDES)
+
 LDFLAGS += -lcuda
+LDFLAGS += -L$(CUDNN_DIR)/lib -Xlinker -rpath -Xlinker $(CUDNN_DIR)/lib -l:libcudnn.so.9
+LDFLAGS += -lnvrtc
 
 ifeq ($(MODE),TEST)
 PYTHON_INCLUDES := $(shell $(PYTHON) -c "import sysconfig; print('-I' + sysconfig.get_path('include'))")
@@ -45,11 +52,6 @@ CMD := ./$(OUT)
 LDFLAGS += -lnvidia-ml
 endif
 
-KERNEL_RE ?= ^_Z[0-9]+kernel
-AWKDIR := $(ROOT)/benchmark/tools
-KERNEL_PTX := $(dir $(OUT))kernel.ptx
-KERNEL_SASS := $(dir $(OUT))kernel.sass
-
 bench:
 	modal run main.py --mode benchmark
 	
@@ -63,18 +65,7 @@ bin:
 run: bin
 	$(CMD)
 
-ncu: bin
-	ncu --replay-mode kernel --set full -f -k "regex:^kernel$$" --export ./$(OUT).ncu-rep $(CMD)
-
-ptx: $(SRC)
-	@mkdir -p $(dir $(OUT))
-	$(CMD_PREFIX) bash -c "$(NVCC) $(SRC) $(NVCCFLAGS) --ptx -o $(OUT).ptx && awk -v pat='$(KERNEL_RE)' -f $(AWKDIR)/filter_ptx.awk $(OUT).ptx > $(KERNEL_PTX)"
-
-sass: $(SRC)
-	@mkdir -p $(dir $(OUT))
-	$(CMD_PREFIX) bash -c "$(NVCC) $(SRC) $(NVCCFLAGS) -cubin -o $(OUT).cubin && cuobjdump --dump-sass $(OUT).cubin > $(OUT).sass && awk -v pat='$(KERNEL_RE)' -f $(AWKDIR)/filter_sass.awk $(OUT).sass > $(KERNEL_SASS)"
-
 clean:
 	rm -rf out/
 
-.PHONY: bench test bin run ncu ptx sass clean
+.PHONY: bench test bin run clean

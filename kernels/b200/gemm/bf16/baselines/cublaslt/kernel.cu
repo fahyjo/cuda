@@ -232,6 +232,11 @@ __host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_
 
   // launch kernel
   gemm.launch(A, B, D, stream);
+  CHECK_CUDA(cudaGetLastError());
+  CHECK_CUDA(cudaStreamSynchronize(stream));
+
+  // clean up
+  gemm.destroy();
 }
 
 __host__

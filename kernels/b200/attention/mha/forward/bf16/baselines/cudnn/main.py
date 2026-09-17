@@ -11,6 +11,7 @@ REPO_ROOT = (subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True,
 bench_image = (
   modal.Image.from_registry("nvidia/cuda:13.2.0-devel-ubuntu24.04", add_python="3.12")
   .entrypoint([])
+  .uv_pip_install("nvidia-cudnn-cu13==9.26.0.51", "nvidia-cudnn-frontend==1.29.0")
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
@@ -19,13 +20,14 @@ test_image = (
   modal.Image.from_registry("nvidia/cuda:13.2.0-devel-ubuntu24.04", add_python="3.12")
   .entrypoint([])
   .uv_pip_install("torch", "numpy", index_url="https://download.pytorch.org/whl/cu130")
+  .uv_pip_install("nvidia-cudnn-cu13==9.26.0.51", "nvidia-cudnn-frontend==1.29.0")
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
   .add_local_file("test.py", f"{REMOTE_DIR}/test.py")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
   .add_local_dir(f"{REPO_ROOT}/testing", f"{REMOTE_DIR}/testing")
 )
-app = modal.App(name="b200-mha-fwd")
+app = modal.App(name="cudnn-b200-bf16-mha")
 
 
 def run_kernel(args):
