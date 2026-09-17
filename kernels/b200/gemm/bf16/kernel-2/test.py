@@ -11,12 +11,12 @@ def test(M: int, N: int, K: int):
     # initialize inputs
     seed = 2024
     A = torch.randn(M, K, generator=torch.Generator(device="cuda").manual_seed(seed), dtype=torch.bfloat16, device="cuda")
-    B = torch.randn(N, K, generator=torch.Generator(device="cuda").manual_seed(seed + 1), dtype=torch.bfloat16, device="cuda")
+    B = torch.randn(K, N, generator=torch.Generator(device="cuda").manual_seed(seed + 1), dtype=torch.bfloat16, device="cuda")
 
     # compute reference / actual
-    D_reference = A @ B.T
+    D_reference = A @ B
     D_actual = torch.full((M, N), float("nan"), dtype=torch.bfloat16, device="cuda")
-    test_entrypoint(A, B, D_actual, M, N, K)
+    test_entrypoint(A, B.T.contiguous(), D_actual, M, N, K)
     torch.cuda.synchronize()
 
     # validate
