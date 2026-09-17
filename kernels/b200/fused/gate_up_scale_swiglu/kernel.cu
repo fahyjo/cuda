@@ -899,11 +899,12 @@ int main() {
   // config<LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE>
 
   // square shapes
-  // benchmark<config<4, 2, 0, 0>>(4096, 4096, 4096);
-  benchmark<config<4, 2, 1, 4>, 1500, 1000>(8192, 8192, 8192);
-  // benchmark<config<4, 2, 1, 8>>(16384, 16384, 16384);
+  // benchmark<config<4, 2, 0, 0>, 6000, 4000>(4096, 4096, 4096);
+  // benchmark<config<4, 2, 1, 4>, 1500, 1000>(8192, 8192, 8192);
+  // benchmark<config<4, 2, 1, 8>, 250, 166>(16384, 16384, 16384);
 
-  // transformer shapes
+  // transformer shape
+  benchmark<config<4, 2, 1, 8>, 1500, 1000>(8192, 4096, 16384);
 }
 
 #else
