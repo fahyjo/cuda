@@ -913,7 +913,8 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_bfloat16* Z, uint32_t T, uint32_t D, uint32_t I, float* row_scale_ptr, cudaStream_t stream) {
+__host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_bfloat16* Z,
+                   uint32_t T, uint32_t d_model, uint32_t d_mlp, float* row_scale_ptr, cudaStream_t stream) {
   // prepare kernel inputs
   CUtensorMap x_tmap;
   CUtensorMap wg_tmap;
@@ -921,19 +922,19 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_
   CUtensorMap z_tmap;
 
   constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, D);
-  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, WG, I, D);
-  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, WU, I, D);
-  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, Z, T, I);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, d_model);
+  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, WG, d_mlp, d_model);
+  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, WU, d_mlp, d_model);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, Z, T, d_mlp);
 
-  globals g {x_tmap, wg_tmap, wu_tmap, z_tmap, T, D, I, row_scale_ptr};
+  globals g {x_tmap, wg_tmap, wu_tmap, z_tmap, T, d_model, d_mlp, row_scale_ptr};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
   // prepare kernel launch config
-  const size_t num_tasks = (size_t(T) * I) / CONFIG::TASK_SIZE;
+  const size_t num_tasks = (size_t(T) * d_mlp) / CONFIG::TASK_SIZE;
   const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
   dim3 grid(num_clusters);
   dim3 block(CTA_SIZE);
@@ -946,12 +947,13 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_
 }
 
 __host__
-void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z, uint32_t T, uint32_t D, uint32_t I, const at::Tensor& row_scale_ptr) {
+void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z,
+                     uint32_t T, uint32_t d_model, uint32_t d_mlp, const at::Tensor& row_scale_ptr) {
   test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
-                           T, D, I,
+                           T, d_model, d_mlp,
                            row_scale_ptr.data_ptr<float>(),
                            at::cuda::getCurrentCUDAStream());
 }
@@ -959,7 +961,7 @@ void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
         pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("Z"),
-        pybind11::arg("T"), pybind11::arg("D"), pybind11::arg("I"), pybind11::arg("row_scale_ptr"));
+        pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"), pybind11::arg("row_scale_ptr"));
 }
 
 #endif
