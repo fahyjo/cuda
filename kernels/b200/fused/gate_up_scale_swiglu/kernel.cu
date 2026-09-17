@@ -735,9 +735,9 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 #include <thread>
 #include "sampler.cuh"
 
-template<typename CONFIG>
-__host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
-  std::cout << "Shape - Sequence Length: " << T << ", Hidden Dimension: " << D << ", MLP Intermediate Dimension: " << I << std::endl;
+template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
+__host__ void benchmark(uint32_t T, uint32_t d, uint32_t I) {
+  std::cout << "Sequence Length: " << T << ", Hidden Dimension: " << d << ", MLP Intermediate Dimension: " << I << std::endl;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -745,14 +745,14 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t size_x = size_t(T) * D;
-  const size_t size_wg = size_t(D) * I;
-  const size_t size_wu = size_t(D) * I;
+  const size_t size_x = size_t(T) * d;
+  const size_t size_wg = size_t(d) * I;
+  const size_t size_wu = size_t(d) * I;
   const size_t size_z = size_t(T) * I;
   const size_t size_row_scale = size_t(T);
   const size_t cache_footprint = ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + (size_row_scale * sizeof(float));
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
-  const size_t buf_count = (cache_footprint > min_cache_footprint) ? 1 : (min_cache_footprint / cache_footprint) + 1;
+  const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
   std::vector<__nv_bfloat16*> x_ptrs(buf_count);
@@ -789,15 +789,15 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   std::vector<CUtensorMap> wu_tmaps(buf_count);
   std::vector<CUtensorMap> z_tmaps(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
-    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, D);
-    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], I, D);
-    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], I, D);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, d);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], I, d);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], I, d);
     init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, I);
   }
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, D, I, row_scale_ptrs[i]});
+    g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, d, I, row_scale_ptrs[i]});
   }
 
   // set kernel attributes
@@ -826,13 +826,9 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
-  // iters
-  constexpr size_t warmup_iters = 500;
-  constexpr size_t benchmark_iters = 100;
-
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < warmup_iters; i++) {
+  for (size_t i = 0; i < WARMUP_ITERS; i++) {
     size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
@@ -841,7 +837,7 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
 
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < benchmark_iters; i++) {
+  for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
     size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
@@ -853,7 +849,7 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   CHECK_CUDA(cudaGraphUpload(benchmark_exec, stream));
 
   // sample warmup and benchmark windows
-  Sampler sampler(0, std::chrono::microseconds(500));
+  Sampler sampler(0, std::chrono::milliseconds(50));
   sampler.start();
 
   // warmup
@@ -872,10 +868,10 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  const double runtime_ms = double(ms) / benchmark_iters;
+  const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = uint64_t(2) * 2 * T * D * I;
+  const uint64_t flops = uint64_t(2) * 2 * T * I * d;
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -900,12 +896,14 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
 
 __host__
 int main() {
-  // LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE
-  // benchmark<config<4, 2, 0, 0>>(1024, 1024, 1024);
-  // benchmark<config<4, 2, 0, 0>>(2048, 2048, 2048);
+  // config<LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE>
+
+  // square shapes
   // benchmark<config<4, 2, 0, 0>>(4096, 4096, 4096);
-  benchmark<config<4, 2, 1, 4>>(8192, 8192, 8192);
+  benchmark<config<4, 2, 1, 4>, 1500, 1000>(8192, 8192, 8192);
   // benchmark<config<4, 2, 1, 8>>(16384, 16384, 16384);
+
+  // transformer shapes
 }
 
 #else
