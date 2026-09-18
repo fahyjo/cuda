@@ -1047,32 +1047,30 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(__nv_bfloat16* X, __nv_bfloat16* WD, __nv_bfloat16* R, __nv_bfloat16* Z,
-                   float* gamma_ptr, float* ss_ptr,
-                   uint32_t T, uint32_t D, uint32_t I,
-                   cudaStream_t stream) {
+__host__ void test(__nv_bfloat16* X, __nv_bfloat16* W, __nv_bfloat16* R, __nv_bfloat16* Z,
+                   float* gamma_ptr, float* ss_ptr, uint32_t T, uint32_t d_model, uint32_t K, cudaStream_t stream) {
   // prepare kernel inputs
   CUtensorMap x_tmap;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, I);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, K);
 
-  constexpr uint32_t WD_BOX_HEIGHT = CONFIG::BN >> 1;
-  CUtensorMap wd_tmap;
-  init_3d_tensor_map<WD_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wd_tmap, WD, D, I);
+  constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+  CUtensorMap w_tmap;
+  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&w_tmap, W, d_model, K);
 
   CUtensorMap r_tmap;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&r_tmap, R, T, D);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&r_tmap, R, T, d_model);
 
   CUtensorMap z_tmap;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, Z, T, D);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, Z, T, d_model);
 
-  globals g{x_tmap, wd_tmap, r_tmap, z_tmap, T, D, I, gamma_ptr, ss_ptr};
+  globals g{x_tmap, w_tmap, r_tmap, z_tmap, T, d_model, K, gamma_ptr, ss_ptr};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
   // prepare kernel launch config
-  const size_t num_tasks = (size_t(T) * D) / CONFIG::TASK_SIZE;
+  const size_t num_tasks = (size_t(T) * d_model) / CONFIG::TASK_SIZE;
   const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
   dim3 grid(num_clusters);
   dim3 block(CTA_SIZE);
@@ -1085,23 +1083,23 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* WD, __nv_bfloat16* R, __nv_b
 }
 
 __host__
-void test_entrypoint(const at::Tensor& X, const at::Tensor& WD, const at::Tensor& R, at::Tensor& Z,
-                     at::Tensor& gamma_ptr, at::Tensor& ss_ptr, uint32_t T, uint32_t D, uint32_t I) {
+void test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Tensor& R, at::Tensor& Z,
+                     at::Tensor& gamma_ptr, at::Tensor& ss_ptr, uint32_t T, uint32_t d_model, uint32_t K) {
   test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-                           reinterpret_cast<__nv_bfloat16*>(WD.data_ptr<at::BFloat16>()),
+                           reinterpret_cast<__nv_bfloat16*>(W.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(R.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
                            gamma_ptr.data_ptr<float>(),
                            ss_ptr.data_ptr<float>(),
-                           T, D, I,
+                           T, d_model, K,
                            at::cuda::getCurrentCUDAStream()); 
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
-        pybind11::arg("X"), pybind11::arg("WD"), pybind11::arg("R"), pybind11::arg("Z"),
+        pybind11::arg("X"), pybind11::arg("W"), pybind11::arg("R"), pybind11::arg("Z"),
         pybind11::arg("gamma_ptr"), pybind11::arg("ss_ptr"),
-        pybind11::arg("T"), pybind11::arg("D"), pybind11::arg("I"));
+        pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("K"));
 }
 
 #endif
