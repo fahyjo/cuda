@@ -85,8 +85,8 @@ struct globals {
   const CUtensorMap z_tmap;
 
   const uint32_t T;
-  const uint32_t D;
-  const uint32_t I;
+  const uint32_t d_model;
+  const uint32_t d_mlp;
 
   float const* row_scale_ptr;
 };
@@ -284,10 +284,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
     const uint32_t grid_m = g.T / CONFIG::BM;
-    const uint32_t grid_n = g.I / CONFIG::BN;
-    const uint32_t grid_k = g.D / CONFIG::BK;
+    const uint32_t grid_n = g.d_mlp / CONFIG::BN;
+    const uint32_t grid_k = g.d_model / CONFIG::BK;
 
-    const uint32_t problem_size = g.T * g.I;
+    const uint32_t problem_size = g.T * g.d_mlp;
     const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
     const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
@@ -414,9 +414,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
 
     const uint32_t grid_m = g.T / CONFIG::BM;
-    const uint32_t grid_n = g.I / CONFIG::BN;
+    const uint32_t grid_n = g.d_mlp / CONFIG::BN;
 
-    const uint32_t problem_size = g.T * g.I;
+    const uint32_t problem_size = g.T * g.d_mlp;
     const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
     const uint64_t row_scale_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_ptr));
@@ -736,8 +736,8 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 #include "sampler.cuh"
 
 template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
-__host__ void benchmark(uint32_t T, uint32_t d, uint32_t I) {
-  std::cout << "Sequence Length: " << T << ", Hidden Dimension: " << d << ", MLP Intermediate Dimension: " << I << std::endl;
+__host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+  std::cout << "Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -745,10 +745,10 @@ __host__ void benchmark(uint32_t T, uint32_t d, uint32_t I) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t size_x = size_t(T) * d;
-  const size_t size_wg = size_t(d) * I;
-  const size_t size_wu = size_t(d) * I;
-  const size_t size_z = size_t(T) * I;
+  const size_t size_x = size_t(T) * d_model;
+  const size_t size_wg = size_t(d_model) * d_mlp;
+  const size_t size_wu = size_t(d_model) * d_mlp;
+  const size_t size_z = size_t(T) * d_mlp;
   const size_t size_row_scale = size_t(T);
   const size_t cache_footprint = ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + (size_row_scale * sizeof(float));
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
@@ -789,15 +789,15 @@ __host__ void benchmark(uint32_t T, uint32_t d, uint32_t I) {
   std::vector<CUtensorMap> wu_tmaps(buf_count);
   std::vector<CUtensorMap> z_tmaps(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
-    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, d);
-    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], I, d);
-    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], I, d);
-    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, I);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, d_model);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], d_mlp, d_model);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], d_mlp, d_model);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, d_mlp);
   }
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, d, I, row_scale_ptrs[i]});
+    g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, d_model, d_mlp, row_scale_ptrs[i]});
   }
 
   // set kernel attributes
@@ -871,7 +871,7 @@ __host__ void benchmark(uint32_t T, uint32_t d, uint32_t I) {
   const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = uint64_t(2) * 2 * T * I * d;
+  const uint64_t flops = uint64_t(2) * 2 * T * d_mlp * d_model;
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -949,7 +949,7 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_
 __host__
 void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z,
                      uint32_t T, uint32_t d_model, uint32_t d_mlp, const at::Tensor& row_scale_ptr) {
-  test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
+  test<config<4, 2, 1, 8>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
