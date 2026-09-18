@@ -106,8 +106,8 @@ struct globals {
   const CUtensorMap z_tmap;
 
   const uint32_t T;
-  const uint32_t D;
-  const uint32_t I;
+  const uint32_t d_model;
+  const uint32_t K;
 
   float const* gamma_ptr;
   float* ss_ptr;
@@ -332,10 +332,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
     const uint32_t grid_m = g.T / CONFIG::BM;
-    const uint32_t grid_n = g.D / CONFIG::BN;
-    const uint32_t grid_k = g.I / CONFIG::BK;
+    const uint32_t grid_n = g.d_model / CONFIG::BN;
+    const uint32_t grid_k = g.K / CONFIG::BK;
 
-    const uint32_t problem_size = g.T * g.D;
+    const uint32_t problem_size = g.T * g.d_model;
     const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
     const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
@@ -622,9 +622,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
 
     const uint32_t grid_m = g.T / CONFIG::BM;
-    const uint32_t grid_n = g.D / CONFIG::BN;
+    const uint32_t grid_n = g.d_model / CONFIG::BN;
 
-    const uint32_t problem_size = g.T * g.D;
+    const uint32_t problem_size = g.T * g.d_model;
     const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
     const uint64_t gamma_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.gamma_ptr));
