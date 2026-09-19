@@ -4,21 +4,23 @@ In this report, I'll break down the structure of the model as well as the constr
 ### Overview
 This kernel executes the forward pass for the following model:    
 
-This is a standard transformer-based model, with a token embedding layer, L transformer layers, a final normalization layer, an output embedding layer, and finally a softmax layer.    
+This is a standard transformer-based model, with a token embedding layer, $L$ transformer layers, a final normalization layer, an output embedding layer, and finally a softmax layer.    
 
 Let's take a look at the actual tensor operations. I will use the following notation:  
-$\text{B = batch size}$  
-$\text{T = sequence length}$  
-$\text{d = model dimension}$  
-$\text{h = attention head count}$  
-$\text{hd = attention head dimension}$  
-$\text{I = MLP intermediate dimension}$  
-$\text{V = vocab size}$    
+$B = \text{batch size} = 1$  
+$T = \text{sequence length} = 8192$  
+$d_{model} = \text{model dimension} = 4096$  
+$h_{q} = \text{attention q head count} = 32$  
+$h_{kv} = \text{attention kv head count} = 8$  
+$d_{head} = \text{attention head dimension} = 128$  
+$d_{kv} = \text{attention kv dimension} = 1024$  
+$d_{mlp} = \text{MLP dimension} = 16384$  
+$v = \text{vocab size} = 128256$  
+$L = \text{transformer layer count}$
 
-Given input $X \in \mathbb{R}^{B \times T \times d}$, $\text{model}(X)$ computes the following:
+Given input $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{model}(X)$ computes the following:
 $$
 Z_{1} = X \\
-Z_{i+1} = \text{transformer}(Z_{i}) \\
 Z_{L+1} = \text{transformer}^L(Z_{1}) \\
 \tilde{Z_{L+1}} = \text{rmsNorm}(Z_{L+1}) \\
 \tilde{Z_{L+1}} = \tilde{Z_{L+1}} @ W_{out} \\
@@ -26,13 +28,14 @@ y = \text{Softmax}(\tilde{Z_{L+1}})
 $$
 with:
 $$
-Z_{i} \in \mathbb{R}^{B \times T \times d} \\
-y \in \mathbb{R}^{B \times T \times V}
+Z_{i} \in \mathbb{R}^{B \times T \times d_{model}} \\
+W_{out} \in \mathbb{R}^{d_{model} \times v} \\
+y \in \mathbb{R}^{B \times T \times v} \\
 $$
-where, given $X \in \mathbb{R}^{B \times T \times d}$, $\text{transformer}(X)$ computes the following:
+Given $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{transformer}(X)$ computes the following:
 $$
 \tilde{X} = \text{rmsNorm}(X) \\
-\tilde{X} = \text{MHA}(\tilde{X}) \\
+\tilde{X} = \text{GQA}(\tilde{X}) \\
 \tilde{X} = X + \tilde{X} \\
 \tilde{X'} = \text{rmsNorm}(\tilde{X}) \\
 \tilde{X'} = \text{SwiGLU}(\tilde{X'}) \\
@@ -40,63 +43,32 @@ y = \tilde{X} + \tilde{X'} \\
 $$
 with:
 $$
-\tilde{X}, \tilde{X'}, y \in \mathbb{R}^{B \times T \times d}
+\tilde{X}, \tilde{X'}, y \in \mathbb{R}^{B \times T \times d_{model}}
 $$
-and, given $X \in \mathbb{R}^{... \times m \times n}$, $\text{rmsNorm}(X)$ computes the following:
+Given $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{GQA}(X)$ computes the following:
 $$
-ss = \sum \\
-rms = \frac{1}{\sqrt{(ss \div n) + \epsilon}} \\
-y = X * rms * \gamma
-$$
-with:
-$$
-ss, rms \in \mathbb{R}^{... \times m \times 1} \\
-\gamma \in \mathbb{R}^{... \times 1 \times n} \\
-y \in \mathbb{R}^{... \times m \times n} \\
-$$
-and, given $X \in \mathbb{R}^{B \times T \times d}$, $\text{MHA}(X)$ computes the following:
-$$
-\tilde{Q} = X @ W_{Q}.\text{split}(-1, \text{h, hd}).\text{transpose}(-3, -2) \\
-\tilde{K} = X @ W_{K}.\text{split}(-1, \text{h, hd}).\text{transpose}(-3, -2) \\
-V = X @ W_{V}.\text{split}(-1, \text{h, hd}).\text{transpose}(-3, -2) \\
+\tilde{Q} = X @ W_{Q}.\text{split}(-1, h_{q}, d_{head}).\text{transpose}(-3, -2) \\
+\tilde{K} = X @ W_{K}.\text{split}(-1, h_{kv}, d_{head}).\text{transpose}(-3, -2) \\
+V = X @ W_{V}.\text{split}(-1, h_{kv}, d_{head}).\text{transpose}(-3, -2) \\
 \tilde{Q} = \text{rmsNorm}(\tilde{Q}) \\
 \tilde{K} = \text{rmsNorm}(\tilde{K}) \\
 Q = \text{RoPE}(\tilde{Q}) \\
-K = \text{RoPe}(\tilde{K}) \\
-S = Q@K.\text{transpose}(-2, -1) \\
+K = \text{RoPE}(\tilde{K}) \\
+S = \frac{Q@K.\text{transpose}(-2, -1)}{\sqrt{d_{head}}} \\
 P = \text{Softmax}(S) \\
 O = P@V.\text{transpose}(-3, -2).\text{merge}(-2, -1) \\
 $$
 with:
 $$
-W_{Q}, W_{K}, W_{V} \in \mathbb{R}^{d \times d} \\
-\tilde{Q}, \tilde{K}, Q, K, V, O \in \mathbb{R}^{B \times h \times T \times d} \\
-S, P \in \mathbb{R}^{B \times h \times T \times T}
-$$
-and, given 
-and, given $X \in \mathbb{R}^{B \times T \times d}$, $\text{SwiGLU}(X)$ computes the following:
-$$
-X_{G} = X @ W_{G} \\
-X_{U} = X @ W_{U} \\
-y = (\text{Swish}(X_{G}) \odot X_{U}) @ W_{D}
-$$
-with:
-$$
-W_{G}, W_{U} \in \mathbb{R}^{d \times I} \\
-W_{D} \in \mathbb{R}^{I \times d} \\
-X_{G}, X_{U} \in \mathbb{R}^{B \times T \times I} \\
-y \in \mathbb{R}^{B \times T \times d} \\
-$$
-and, given $X \in \mathbb{R}^{... \times m \times n}$, $\text{Swish}(X)$ computes the following:
-$$
-y = X \odot \text{sigmoid}(X)
-$$
-with:
-$$
-y \in \mathbb{R}^{... \times m \times n}
+W_{Q} \in \mathbb{R}^{d_{model} \times d_{model}} \\
+W_{K}, W_{V} \in \mathbb{R}^{d_{model} \times d_{kv}} \\
+\tilde{Q}, Q \in \mathbb{R}^{B \times h_{q} \times T \times d_{head}} \\
+\tilde{K}, K, V \in \mathbb{R}^{B \times h_{kv} \times T \times d_{head}} \\
+S, P \in \mathbb{R}^{B \times h_{q} \times T \times T} \\
+O \in \mathbb{R}^{B \times T \times d_{model}}
 $$
 
-### Lean Denotation
+### Formal Analysis
 ### Computational Graph
 
 ## Kernel
