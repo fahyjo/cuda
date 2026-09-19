@@ -1,7 +1,1034 @@
 # cuBLASLt bf16 GEMM Sample
+
+## Square Shapes
+
 | Matrix Size | Avg SM Clock (MHz) |
 |-------------|--------------------|
+| 1024        | 1965.00            |
+| 2048        | 1776.02            |
+| 4096        | 1473.36            |
 | 8192        | 1250.71            |
+| 16384       | 1311.24            |
+</content>
+
+## Transformer Shapes
+| Matrix Size (MxNxK) | Avg SM Clock (MHz) |
+|-------------|--------------------|
+|         |             |
+|         |             |
+|         |             |
+|         |             |
+|        |             |
+</content>
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 124.087 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 77 J (avg 621.9 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 254.7 W min 254.743 W max 254.753 W
+Temp: avg 36.0 C min 36 C max 36 C
+Throttle: none
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 112.929 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 63 J (avg 559.8 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 246.9 W min 243.811 W max 250.046 W
+Temp: avg 32.0 C min 32 C max 32 C
+Throttle: none
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 118.398 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 76 J (avg 642.9 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 241.4 W min 221.54 W max 261.341 W
+Temp: avg 34.0 C min 34 C max 34 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.266     1965     221.5       34          none   |================================|
+      67.335     1965     261.3       34          none   |================================|
+Average Runtime: 4.27674 us
+Average Throughput: 502.131 TFLOP/s
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       1.853     1965     243.8       32          none   |================================|
+      57.460     1965     250.0       32          none   |================================|
+Average Runtime: 4.22273 us
+Average Throughput: 508.554 TFLOP/s
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.435     1965     254.7       36          none   |================================|
+      72.410     1965     254.8       36          none   |================================|
+Average Runtime: 4.26906 us
+Average Throughput: 503.034 TFLOP/s
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 109.959 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 70 J (avg 640.6 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 218.5 W min 218.486 W max 218.486 W
+Temp: avg 37.0 C min 37 C max 37 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.186     1965     218.5       37          none   |================================|
+      59.048     1965     218.5       37          none   |================================|
+Average Runtime: 4.30029 us
+Average Throughput: 499.381 TFLOP/s
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 112.783 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 51 J (avg 458.6 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 219.3 W min 219.309 W max 219.309 W
+Temp: avg 31.0 C min 31 C max 31 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.220     1965     219.3       31          none   |================================|
+      61.518     1965     219.3       31          none   |================================|
+Average Runtime: 4.24243 us
+Average Throughput: 506.192 TFLOP/s
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 109.271 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 76 J (avg 702.3 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 231.9 W min 224.611 W max 239.13 W
+Temp: avg 29.0 C min 29 C max 29 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.258     1965     224.6       29          none   |================================|
+      58.315     1965     239.1       29          none   |================================|
+Average Runtime: 4.31859 us
+Average Throughput: 497.265 TFLOP/s
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 116.554 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 66 J (avg 568.4 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 250.1 W min 250.06 W max 250.06 W
+Temp: avg 33.0 C min 33 C max 33 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.708     1965     250.1       33          none   |================================|
+      65.314     1965     250.1       33          none   |================================|
+Average Runtime: 4.22324 us
+Average Throughput: 508.492 TFLOP/s
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 121.032 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 59 J (avg 492.4 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 239.9 W min 239.923 W max 239.923 W
+Temp: avg 31.0 C min 31 C max 31 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.334     1965     239.9       31          none   |================================|
+      69.639     1965     239.9       31          none   |================================|
+Average Runtime: 4.21735 us
+Average Throughput: 509.202 TFLOP/s
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 113.780 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 76 J (avg 676.1 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 254.8 W min 250.383 W max 259.147 W
+Temp: avg 37.5 C min 37 C max 38 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.660     1965     250.4       37          none   |================================|
+      63.352     1965     259.1       38          none   |================================|
+Average Runtime: 4.22528 us
+Average Throughput: 508.246 TFLOP/s
+
+Shape: 1024 * 1024 * 1024
+Allocated device memory
+Initialized device memory
+Window: 110.465 ms (2 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 63 J (avg 572.1 W over window)
+SM Clock: avg 1965.0 MHz sd 0.0 MHz min 1965 MHz max 1965 MHz
+Power: avg 240.0 W min 240.011 W max 240.011 W
+Temp: avg 30.0 C min 30 C max 30 C
+Throttle: none
+
+Trace (2 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.232     1965     240.0       30          none   |================================|
+      59.284     1965     240.0       30          none   |================================|
+Average Runtime: 4.25421 us
+Average Throughput: 504.79 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 336.829 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 348 J (avg 1033.5 W over window)
+SM Clock: avg 1717.2 MHz sd 117.0 MHz min 1627 MHz max 1965 MHz
+Power: avg 346.6 W min 249.225 W max 461.973 W
+Temp: avg 40.2 C min 35 C max 46 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.259     1965     249.2       35          none   |================================|
+      82.556     1717     302.7       35          none   |============================    |
+     132.625     1717     302.7       35          none   |============================    |
+     183.680     1627     381.6       45    SwPowerCap   |==========================      |
+     234.747     1627     381.6       45    SwPowerCap   |==========================      |
+     285.801     1650     462.0       46    SwPowerCap   |===========================     |
+Average Runtime: 15.3577 us
+Average Throughput: 1118.65 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 317.100 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 343 J (avg 1084.6 W over window)
+SM Clock: avg 1809.7 MHz sd 132.2 MHz min 1642 MHz max 1965 MHz
+Power: avg 315.5 W min 232.488 W max 405.298 W
+Temp: avg 38.7 C min 32 C max 43 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.283     1965     232.5       32          none   |================================|
+      63.782     1965     232.5       32          none   |================================|
+     114.723     1822     308.6       41          none   |==============================  |
+     165.010     1822     308.6       41          none   |==============================  |
+     215.849     1642     405.3       43    SwPowerCap   |===========================     |
+     266.013     1642     405.3       43    SwPowerCap   |===========================     |
+Average Runtime: 15.4213 us
+Average Throughput: 1114.03 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 319.183 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 349 J (avg 1095.3 W over window)
+SM Clock: avg 1754.7 MHz sd 149.9 MHz min 1627 MHz max 1965 MHz
+Power: avg 333.8 W min 253.023 W max 419.227 W
+Temp: avg 50.0 C min 43 C max 54 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.297     1965     253.0       43          none   |================================|
+      64.196     1965     253.0       43          none   |================================|
+     115.356     1672     329.0       53          none   |===========================     |
+     166.417     1672     329.0       53          none   |===========================     |
+     216.655     1627     419.2       54    SwPowerCap   |==========================      |
+     267.762     1627     419.2       54    SwPowerCap   |==========================      |
+Average Runtime: 15.6052 us
+Average Throughput: 1100.9 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 312.549 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 284 J (avg 910.0 W over window)
+SM Clock: avg 1732.3 MHz sd 164.8 MHz min 1605 MHz max 1965 MHz
+Power: avg 303.7 W min 214.401 W max 391.662 W
+Temp: avg 31.7 C min 25 C max 36 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.171     1965     214.4       25          none   |================================|
+      59.470     1965     214.4       25          none   |================================|
+     110.250     1605     305.1       34    SwPowerCap   |==========================      |
+     160.533     1605     305.1       34    SwPowerCap   |==========================      |
+     211.420     1627     391.7       36    SwPowerCap   |==========================      |
+     261.502     1627     391.7       36    SwPowerCap   |==========================      |
+Average Runtime: 15.3407 us
+Average Throughput: 1119.89 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 314.078 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 285 J (avg 907.6 W over window)
+SM Clock: avg 1786.0 MHz sd 179.3 MHz min 1597 MHz max 1965 MHz
+Power: avg 301.5 W min 228.046 W max 423.605 W
+Temp: avg 31.7 C min 27 C max 37 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.231     1965     228.0       27          none   |================================|
+      61.236     1965     252.4       27          none   |================================|
+     111.658     1965     252.4       27          none   |================================|
+     162.500     1597     326.2       36    SwPowerCap   |==========================      |
+     212.734     1597     326.2       36    SwPowerCap   |==========================      |
+     263.568     1627     423.6       37    SwPowerCap   |==========================      |
+Average Runtime: 15.6126 us
+Average Throughput: 1100.39 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 331.852 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 340 J (avg 1025.3 W over window)
+SM Clock: avg 1788.5 MHz sd 177.1 MHz min 1597 MHz max 1965 MHz
+Power: avg 337.0 W min 244.465 W max 448.061 W
+Temp: avg 40.7 C min 36 C max 46 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.217     1965     244.5       36          none   |================================|
+      78.335     1965     293.8       36          none   |================================|
+     128.653     1965     293.8       36          none   |================================|
+     179.487     1597     371.1       45    SwPowerCap   |==========================      |
+     229.677     1597     371.1       45    SwPowerCap   |==========================      |
+     280.533     1642     448.1       46    SwPowerCap   |===========================     |
+Average Runtime: 15.3755 us
+Average Throughput: 1117.35 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 309.969 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 292 J (avg 942.1 W over window)
+SM Clock: avg 1792.3 MHz sd 172.8 MHz min 1612 MHz max 1965 MHz
+Power: avg 298.1 W min 222.859 W max 419.399 W
+Temp: avg 35.3 C min 31 C max 41 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.163     1965     222.9       31          none   |================================|
+      55.191     1965     240.5       31          none   |================================|
+     106.189     1965     240.5       31          none   |================================|
+     156.994     1612     332.8       39    SwPowerCap   |==========================      |
+     207.909     1612     332.8       39    SwPowerCap   |==========================      |
+     258.820     1635     419.4       41    SwPowerCap   |===========================     |
+Average Runtime: 15.5779 us
+Average Throughput: 1102.84 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 307.908 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 308 J (avg 1001.6 W over window)
+SM Clock: avg 1772.3 MHz sd 143.7 MHz min 1620 MHz max 1965 MHz
+Power: avg 289.1 W min 216.755 W max 367.856 W
+Temp: avg 33.0 C min 30 C max 39 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.221     1965     216.8       30          none   |================================|
+      54.608     1965     216.8       30          none   |================================|
+     105.368     1732     282.8       30          none   |============================    |
+     155.597     1732     282.8       30          none   |============================    |
+     206.373     1620     367.9       39    SwPowerCap   |==========================      |
+     256.901     1620     367.9       39    SwPowerCap   |==========================      |
+Average Runtime: 15.5242 us
+Average Throughput: 1106.65 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 308.932 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 268 J (avg 868.1 W over window)
+SM Clock: avg 1816.2 MHz sd 148.9 MHz min 1665 MHz max 1965 MHz
+Power: avg 288.4 W min 211.034 W max 409.315 W
+Temp: avg 41.2 C min 36 C max 47 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.182     1965     211.0       36          none   |================================|
+      55.724     1965     232.2       36          none   |================================|
+     106.032     1965     232.2       36          none   |================================|
+     156.967     1665     322.7       46          none   |===========================     |
+     207.352     1665     322.7       46          none   |===========================     |
+     258.312     1672     409.3       47    SwPowerCap   |===========================     |
+Average Runtime: 15.1296 us
+Average Throughput: 1135.51 TFLOP/s
+
+Shape: 2048 * 2048 * 2048
+Allocated device memory
+Initialized device memory
+Window: 306.927 ms (6 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 341 J (avg 1112.3 W over window)
+SM Clock: avg 1791.0 MHz sd 174.1 MHz min 1612 MHz max 1965 MHz
+Power: avg 278.9 W min 210.444 W max 399 W
+Temp: avg 33.8 C min 29 C max 40 C
+Throttle: SwPowerCap
+
+Trace (6 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.218     1965     210.4       29          none   |================================|
+      53.208     1965     217.9       29          none   |================================|
+     103.938     1965     217.9       29          none   |================================|
+     154.146     1612     314.2       38    SwPowerCap   |==========================      |
+     204.923     1612     314.2       38    SwPowerCap   |==========================      |
+     256.013     1627     399.0       40    SwPowerCap   |==========================      |
+Average Runtime: 15.5206 us
+Average Throughput: 1106.91 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2140.099 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2142 J (avg 1001.0 W over window)
+SM Clock: avg 1475.3 MHz sd 159.4 MHz min 1395 MHz max 1965 MHz
+Power: avg 812.5 W min 245.81 W max 1019.29 W
+Temp: avg 47.5 C min 34 C max 50 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.655     1965     245.8       34          none   |================================|
+      62.651     1965     255.5       34          none   |================================|
+     112.783     1965     361.0       44          none   |================================|
+     162.901     1965     361.0       44          none   |================================|
+     213.011     1432     436.1       44    SwPowerCap   |=======================         |
+     263.263     1432     436.1       44    SwPowerCap   |=======================         |
+     314.373     1447     513.7       46    SwPowerCap   |========================        |
+     364.478     1447     513.7       46    SwPowerCap   |========================        |
+     414.617     1447     589.4       47    SwPowerCap   |========================        |
+     465.480     1447     589.4       47    SwPowerCap   |========================        |
+     516.585     1447     663.4       47    SwPowerCap   |========================        |
+     567.555     1447     663.4       47    SwPowerCap   |========================        |
+     618.676     1395     732.4       47    SwPowerCap   |=======================         |
+     668.787     1395     732.4       47    SwPowerCap   |=======================         |
+     719.839     1410     805.5       48    SwPowerCap   |=======================         |
+     770.866     1410     805.5       48    SwPowerCap   |=======================         |
+     821.982     1417     877.7       48    SwPowerCap   |=======================         |
+     872.968     1417     877.7       48    SwPowerCap   |=======================         |
+     923.916     1417     950.1       48    SwPowerCap   |=======================         |
+     974.770     1417     950.1       48    SwPowerCap   |=======================         |
+    1025.753     1432    1019.3       49    SwPowerCap   |=======================         |
+    1076.531     1432    1019.3       49    SwPowerCap   |=======================         |
+    1127.668     1417     996.0       49    SwPowerCap   |=======================         |
+    1178.502     1417     996.0       49    SwPowerCap   |=======================         |
+    1228.811     1417     991.4       49    SwPowerCap   |=======================         |
+    1279.605     1417     991.4       49    SwPowerCap   |=======================         |
+    1329.839     1417     985.0       49    SwPowerCap   |=======================         |
+    1380.681     1417     985.0       49    SwPowerCap   |=======================         |
+    1430.945     1417     982.1       49    SwPowerCap   |=======================         |
+    1481.909     1417     982.1       49    SwPowerCap   |=======================         |
+    1532.187     1417     979.3       49    SwPowerCap   |=======================         |
+    1583.063     1417     979.3       49    SwPowerCap   |=======================         |
+    1633.302     1417     984.5       50    SwPowerCap   |=======================         |
+    1684.250     1417     984.5       50    SwPowerCap   |=======================         |
+    1734.530     1432     986.0       50    SwPowerCap   |=======================         |
+    1785.393     1432     986.0       50    SwPowerCap   |=======================         |
+    1835.837     1417     986.7       50    SwPowerCap   |=======================         |
+    1886.779     1417     986.7       50    SwPowerCap   |=======================         |
+    1937.194     1425     986.2       50    SwPowerCap   |=======================         |
+    1988.025     1425     986.2       50    SwPowerCap   |=======================         |
+    2038.740     1432     985.5       50    SwPowerCap   |=======================         |
+    2089.544     1432     985.5       50    SwPowerCap   |=======================         |
+Average Runtime: 107.902 us
+Average Throughput: 1273.74 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2141.737 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2080 J (avg 971.6 W over window)
+SM Clock: avg 1450.1 MHz sd 147.3 MHz min 1350 MHz max 1965 MHz
+Power: avg 799.6 W min 256.699 W max 1011.93 W
+Temp: avg 54.6 C min 41 C max 58 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.625     1965     256.7       41          none   |================================|
+      62.656     1965     282.9       41          none   |================================|
+     113.503     1965     282.9       41          none   |================================|
+     164.483     1530     372.5       50    SwPowerCap   |=========================       |
+     215.323     1530     372.5       50    SwPowerCap   |=========================       |
+     266.285     1372     447.0       52    SwPowerCap   |======================          |
+     317.121     1372     447.0       52    SwPowerCap   |======================          |
+     368.252     1372     523.0       53    SwPowerCap   |======================          |
+     419.020     1372     523.0       53    SwPowerCap   |======================          |
+     470.172     1410     596.8       54    SwPowerCap   |=======================         |
+     520.964     1410     596.8       54    SwPowerCap   |=======================         |
+     571.174     1440     672.6       55    SwPowerCap   |=======================         |
+     621.959     1440     672.6       55    SwPowerCap   |=======================         |
+     672.323     1350     742.5       55    SwPowerCap   |======================          |
+     723.103     1350     742.5       55    SwPowerCap   |======================          |
+     773.577     1372     814.4       55    SwPowerCap   |======================          |
+     824.512     1372     814.4       55    SwPowerCap   |======================          |
+     874.801     1402     873.1       56    SwPowerCap   |=======================         |
+     925.849     1402     873.1       56    SwPowerCap   |=======================         |
+     976.102     1417     960.7       56    SwPowerCap   |=======================         |
+    1027.140     1417     960.7       56    SwPowerCap   |=======================         |
+    1077.616     1395    1011.9       56    SwPowerCap   |=======================         |
+    1128.533     1410    1011.9       56    SwPowerCap   |=======================         |
+    1179.055     1410     991.6       57    SwPowerCap   |=======================         |
+    1229.914     1425     991.1       57    SwPowerCap   |=======================         |
+    1280.379     1425     991.1       57    SwPowerCap   |=======================         |
+    1331.250     1410     987.3       57    SwPowerCap   |=======================         |
+    1381.429     1410     987.3       57    SwPowerCap   |=======================         |
+    1432.273     1380     986.9       57    SwPowerCap   |======================          |
+    1483.394     1380     986.9       57    SwPowerCap   |======================          |
+    1534.201     1380     983.4       57    SwPowerCap   |======================          |
+    1584.311     1380     983.4       57    SwPowerCap   |======================          |
+    1635.103     1410     984.7       57    SwPowerCap   |=======================         |
+    1686.250     1410     984.7       57    SwPowerCap   |=======================         |
+    1737.015     1432     985.1       57    SwPowerCap   |=======================         |
+    1787.300     1432     985.1       57    SwPowerCap   |=======================         |
+    1838.075     1432     984.6       57    SwPowerCap   |=======================         |
+    1888.397     1432     984.6       57    SwPowerCap   |=======================         |
+    1939.140     1432     983.9       57    SwPowerCap   |=======================         |
+    1989.403     1432     983.9       57    SwPowerCap   |=======================         |
+    2040.452     1432     983.9       58    SwPowerCap   |=======================         |
+    2090.814     1432     983.9       58    SwPowerCap   |=======================         |
+Average Runtime: 105.898 us
+Average Throughput: 1297.85 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2109.832 ms (41 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2041 J (avg 967.4 W over window)
+SM Clock: avg 1483.7 MHz sd 109.7 MHz min 1417 MHz max 1965 MHz
+Power: avg 805.8 W min 257.675 W max 1012.86 W
+Temp: avg 52.4 C min 37 C max 55 C
+Throttle: SwPowerCap
+
+Trace (41 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.652     1965     257.7       37          none   |================================|
+      87.343     1965     257.7       37          none   |================================|
+     137.654     1462     352.6       47          none   |========================        |
+     188.537     1462     352.6       47          none   |========================        |
+     238.820     1477     430.9       49    SwPowerCap   |========================        |
+     289.728     1477     430.9       49    SwPowerCap   |========================        |
+     340.115     1477     507.7       50    SwPowerCap   |========================        |
+     391.022     1477     507.7       50    SwPowerCap   |========================        |
+     441.292     1447     584.1       52    SwPowerCap   |========================        |
+     492.152     1447     584.1       52    SwPowerCap   |========================        |
+     542.253     1417     646.6       51    SwPowerCap   |=======================         |
+     592.978     1417     646.6       51    SwPowerCap   |=======================         |
+     644.104     1440     727.3       52    SwPowerCap   |=======================         |
+     694.815     1440     727.3       52    SwPowerCap   |=======================         |
+     745.063     1455     799.4       53    SwPowerCap   |========================        |
+     796.009     1455     799.4       53    SwPowerCap   |========================        |
+     846.257     1462     873.5       53    SwPowerCap   |========================        |
+     897.048     1462     873.5       53    SwPowerCap   |========================        |
+     947.385     1462     946.8       54    SwPowerCap   |========================        |
+     998.215     1462     946.8       54    SwPowerCap   |========================        |
+    1048.482     1462    1012.9       54    SwPowerCap   |========================        |
+    1099.385     1462    1012.9       54    SwPowerCap   |========================        |
+    1149.525     1462     993.8       54    SwPowerCap   |========================        |
+    1200.410     1462     993.8       54    SwPowerCap   |========================        |
+    1250.644     1462     989.8       55    SwPowerCap   |========================        |
+    1301.589     1462     989.8       55    SwPowerCap   |========================        |
+    1351.695     1462     986.5       55    SwPowerCap   |========================        |
+    1402.548     1462     986.5       55    SwPowerCap   |========================        |
+    1452.672     1462     982.2       55    SwPowerCap   |========================        |
+    1503.525     1462     982.2       55    SwPowerCap   |========================        |
+    1553.757     1462     984.5       55    SwPowerCap   |========================        |
+    1604.580     1462     984.5       55    SwPowerCap   |========================        |
+    1654.665     1462     986.4       55    SwPowerCap   |========================        |
+    1705.407     1462     986.4       55    SwPowerCap   |========================        |
+    1755.692     1462     987.1       55    SwPowerCap   |========================        |
+    1806.422     1462     987.1       55    SwPowerCap   |========================        |
+    1856.552     1462     987.1       55    SwPowerCap   |========================        |
+    1907.305     1462     987.1       55    SwPowerCap   |========================        |
+    1957.529     1462     987.4       55    SwPowerCap   |========================        |
+    2008.177     1462     987.4       55    SwPowerCap   |========================        |
+    2058.400     1462     988.0       55    SwPowerCap   |========================        |
+Average Runtime: 106.297 us
+Average Throughput: 1292.97 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2130.948 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2116 J (avg 993.1 W over window)
+SM Clock: avg 1464.7 MHz sd 113.4 MHz min 1417 MHz max 1965 MHz
+Power: avg 797.4 W min 233.232 W max 1001.38 W
+Temp: avg 44.7 C min 31 C max 47 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.294     1965     233.2       31          none   |================================|
+      55.204     1965     233.2       31          none   |================================|
+     105.640     1432     324.0       40          none   |=======================         |
+     156.484     1432     324.0       40          none   |=======================         |
+     206.645     1455     401.1       42    SwPowerCap   |========================        |
+     257.559     1455     401.1       42    SwPowerCap   |========================        |
+     308.045     1500     480.7       43    SwPowerCap   |========================        |
+     359.005     1500     480.7       43    SwPowerCap   |========================        |
+     409.307     1485     558.2       44    SwPowerCap   |========================        |
+     460.171     1485     558.2       44    SwPowerCap   |========================        |
+     510.534     1425     633.6       44    SwPowerCap   |=======================         |
+     561.299     1425     633.6       44    SwPowerCap   |=======================         |
+     611.577     1447     703.4       45    SwPowerCap   |========================        |
+     662.352     1447     703.4       45    SwPowerCap   |========================        |
+     712.637     1432     778.2       45    SwPowerCap   |=======================         |
+     763.466     1432     778.2       45    SwPowerCap   |=======================         |
+     813.696     1417     852.4       45    SwPowerCap   |=======================         |
+     864.482     1417     852.4       45    SwPowerCap   |=======================         |
+     914.813     1432     925.9       46    SwPowerCap   |=======================         |
+     965.792     1432     925.9       46    SwPowerCap   |=======================         |
+    1015.900     1440    1001.4       46    SwPowerCap   |=======================         |
+    1066.752     1440    1001.4       46    SwPowerCap   |=======================         |
+    1117.175     1440     991.7       46    SwPowerCap   |=======================         |
+    1168.129     1440     991.7       46    SwPowerCap   |=======================         |
+    1218.565     1432     990.5       46    SwPowerCap   |=======================         |
+    1269.449     1432     990.5       46    SwPowerCap   |=======================         |
+    1319.829     1432     986.1       47    SwPowerCap   |=======================         |
+    1370.618     1432     986.1       47    SwPowerCap   |=======================         |
+    1420.806     1432     981.7       47    SwPowerCap   |=======================         |
+    1471.577     1432     981.7       47    SwPowerCap   |=======================         |
+    1521.877     1432     981.0       47    SwPowerCap   |=======================         |
+    1572.723     1432     981.0       47    SwPowerCap   |=======================         |
+    1623.854     1432     984.3       47    SwPowerCap   |=======================         |
+    1674.631     1432     984.3       47    SwPowerCap   |=======================         |
+    1724.742     1432     984.4       47    SwPowerCap   |=======================         |
+    1775.514     1432     984.4       47    SwPowerCap   |=======================         |
+    1825.779     1432     984.6       47    SwPowerCap   |=======================         |
+    1876.618     1432     984.6       47    SwPowerCap   |=======================         |
+    1926.955     1432     985.3       47    SwPowerCap   |=======================         |
+    1977.828     1432     985.3       47    SwPowerCap   |=======================         |
+    2028.648     1432     984.5       47    SwPowerCap   |=======================         |
+    2079.529     1432     984.5       47    SwPowerCap   |=======================         |
+Average Runtime: 105.408 us
+Average Throughput: 1303.88 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2165.149 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2136 J (avg 986.6 W over window)
+SM Clock: avg 1447.8 MHz sd 148.8 MHz min 1297 MHz max 1965 MHz
+Power: avg 793.2 W min 222.266 W max 997.622 W
+Temp: avg 43.9 C min 30 C max 47 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.265     1965     222.3       30          none   |================================|
+      77.009     1965     262.4       38          none   |================================|
+     128.093     1965     262.4       38          none   |================================|
+     178.919     1297     353.2       39    SwPowerCap   |=====================           |
+     230.010     1297     353.2       39    SwPowerCap   |=====================           |
+     280.802     1470     430.9       41    SwPowerCap   |========================        |
+     331.756     1470     430.9       41    SwPowerCap   |========================        |
+     382.646     1432     515.1       42    SwPowerCap   |=======================         |
+     433.660     1432     515.1       42    SwPowerCap   |=======================         |
+     484.560     1455     593.4       43    SwPowerCap   |========================        |
+     535.560     1455     593.4       43    SwPowerCap   |========================        |
+     586.516     1365     666.5       43    SwPowerCap   |======================          |
+     637.426     1365     666.5       43    SwPowerCap   |======================          |
+     688.444     1432     736.7       44    SwPowerCap   |=======================         |
+     739.362     1432     736.7       44    SwPowerCap   |=======================         |
+     790.415     1365     808.0       44    SwPowerCap   |======================          |
+     841.352     1365     808.0       44    SwPowerCap   |======================          |
+     892.410     1432     881.6       45    SwPowerCap   |=======================         |
+     943.380     1432     881.6       45    SwPowerCap   |=======================         |
+     994.336     1432     955.9       45    SwPowerCap   |=======================         |
+    1044.818     1432     955.9       45    SwPowerCap   |=======================         |
+    1095.832     1432     997.6       45    SwPowerCap   |=======================         |
+    1145.969     1432     987.0       45    SwPowerCap   |=======================         |
+    1196.923     1432     987.0       45    SwPowerCap   |=======================         |
+    1248.047     1365     988.6       46    SwPowerCap   |======================          |
+    1298.945     1365     988.6       46    SwPowerCap   |======================          |
+    1349.938     1425     983.3       46    SwPowerCap   |=======================         |
+    1400.882     1425     983.3       46    SwPowerCap   |=======================         |
+    1451.821     1365     981.9       46    SwPowerCap   |======================          |
+    1502.782     1365     981.9       46    SwPowerCap   |======================          |
+    1553.659     1425     979.5       46    SwPowerCap   |=======================         |
+    1604.671     1425     979.5       46    SwPowerCap   |=======================         |
+    1655.591     1432     983.0       46    SwPowerCap   |=======================         |
+    1706.615     1432     983.0       46    SwPowerCap   |=======================         |
+    1757.535     1432     985.6       46    SwPowerCap   |=======================         |
+    1808.544     1432     985.6       46    SwPowerCap   |=======================         |
+    1859.502     1402     985.8       46    SwPowerCap   |=======================         |
+    1910.547     1402     985.8       46    SwPowerCap   |=======================         |
+    1961.625     1417     984.9       46    SwPowerCap   |=======================         |
+    2011.750     1417     984.9       46    SwPowerCap   |=======================         |
+    2062.817     1365     984.3       47    SwPowerCap   |======================          |
+    2113.831     1365     984.3       47    SwPowerCap   |======================          |
+Average Runtime: 108.703 us
+Average Throughput: 1264.35 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2155.678 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2139 J (avg 992.5 W over window)
+SM Clock: avg 1466.2 MHz sd 113.6 MHz min 1380 MHz max 1965 MHz
+Power: avg 809.4 W min 249.108 W max 1011.44 W
+Temp: avg 47.7 C min 38 C max 50 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.304     1965     249.1       38          none   |================================|
+      81.469     1965     249.1       38          none   |================================|
+     132.286     1447     339.4       43          none   |========================        |
+     182.356     1447     339.4       43          none   |========================        |
+     233.205     1470     422.0       45    SwPowerCap   |========================        |
+     283.314     1470     422.0       45    SwPowerCap   |========================        |
+     334.225     1485     501.6       46    SwPowerCap   |========================        |
+     384.309     1485     501.6       46    SwPowerCap   |========================        |
+     435.196     1477     579.3       47    SwPowerCap   |========================        |
+     485.309     1477     579.3       47    SwPowerCap   |========================        |
+     536.256     1380     654.5       47    SwPowerCap   |======================          |
+     586.512     1380     654.5       47    SwPowerCap   |======================          |
+     637.459     1410     724.0       47    SwPowerCap   |=======================         |
+     687.766     1410     724.0       47    SwPowerCap   |=======================         |
+     738.595     1440     798.6       48    SwPowerCap   |=======================         |
+     788.779     1440     798.6       48    SwPowerCap   |=======================         |
+     839.583     1447     872.3       48    SwPowerCap   |========================        |
+     890.643     1447     872.3       48    SwPowerCap   |========================        |
+     941.343     1447     945.8       49    SwPowerCap   |========================        |
+     992.434     1447     945.8       49    SwPowerCap   |========================        |
+    1042.734     1447    1011.4       49    SwPowerCap   |========================        |
+    1093.757     1447    1011.4       49    SwPowerCap   |========================        |
+    1144.462     1447     997.5       49    SwPowerCap   |========================        |
+    1195.583     1447     997.5       49    SwPowerCap   |========================        |
+    1246.269     1455     995.5       49    SwPowerCap   |========================        |
+    1296.511     1455     995.5       49    SwPowerCap   |========================        |
+    1347.252     1432     990.6       49    SwPowerCap   |=======================         |
+    1397.452     1432     990.6       49    SwPowerCap   |=======================         |
+    1448.280     1432     986.3       49    SwPowerCap   |=======================         |
+    1498.540     1432     986.3       49    SwPowerCap   |=======================         |
+    1549.468     1425     984.2       49    SwPowerCap   |=======================         |
+    1599.831     1425     984.2       49    SwPowerCap   |=======================         |
+    1650.632     1440     988.7       50    SwPowerCap   |=======================         |
+    1700.845     1440     988.7       50    SwPowerCap   |=======================         |
+    1751.634     1447     988.2       50    SwPowerCap   |========================        |
+    1801.700     1447     988.2       50    SwPowerCap   |========================        |
+    1852.525     1440     989.3       50    SwPowerCap   |=======================         |
+    1902.645     1440     989.3       50    SwPowerCap   |=======================         |
+    1953.532     1425     989.9       50    SwPowerCap   |=======================         |
+    2003.628     1425     989.9       50    SwPowerCap   |=======================         |
+    2054.455     1432     988.4       50    SwPowerCap   |=======================         |
+    2104.645     1432     988.4       50    SwPowerCap   |=======================         |
+Average Runtime: 107.833 us
+Average Throughput: 1274.56 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2147.931 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2057 J (avg 957.9 W over window)
+SM Clock: avg 1503.0 MHz sd 106.9 MHz min 1432 MHz max 1965 MHz
+Power: avg 790.4 W min 219.699 W max 992.505 W
+Temp: avg 41.2 C min 27 C max 44 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.347     1965     219.7       27          none   |================================|
+      60.626     1965     219.7       27          none   |================================|
+     111.743     1567     290.5       36          none   |==========================      |
+     162.818     1567     290.5       36          none   |==========================      |
+     213.844     1432     354.3       37    SwPowerCap   |=======================         |
+     264.771     1432     354.3       37    SwPowerCap   |=======================         |
+     315.718     1530     434.8       39    SwPowerCap   |=========================       |
+     366.614     1530     434.8       39    SwPowerCap   |=========================       |
+     417.586     1515     518.6       40    SwPowerCap   |=========================       |
+     468.584     1515     518.6       40    SwPowerCap   |=========================       |
+     519.566     1462     595.1       41    SwPowerCap   |========================        |
+     570.559     1462     682.7       41    SwPowerCap   |========================        |
+     621.630     1462     682.7       41    SwPowerCap   |========================        |
+     672.698     1462     740.3       41    SwPowerCap   |========================        |
+     723.699     1462     740.3       41    SwPowerCap   |========================        |
+     774.833     1485     828.2       42    SwPowerCap   |========================        |
+     825.011     1485     828.2       42    SwPowerCap   |========================        |
+     875.126     1485     903.4       42    SwPowerCap   |========================        |
+     926.103     1485     903.4       42    SwPowerCap   |========================        |
+     977.167     1485     979.3       43    SwPowerCap   |========================        |
+    1027.626     1485     979.3       43    SwPowerCap   |========================        |
+    1078.627     1477     992.5       43    SwPowerCap   |========================        |
+    1129.677     1477     992.5       43    SwPowerCap   |========================        |
+    1180.640     1462     988.6       43    SwPowerCap   |========================        |
+    1231.771     1462     988.6       43    SwPowerCap   |========================        |
+    1282.825     1462     986.5       43    SwPowerCap   |========================        |
+    1332.896     1462     986.5       43    SwPowerCap   |========================        |
+    1383.984     1462     981.2       43    SwPowerCap   |========================        |
+    1435.079     1462     981.2       43    SwPowerCap   |========================        |
+    1486.058     1477     980.7       43    SwPowerCap   |========================        |
+    1537.077     1477     980.7       43    SwPowerCap   |========================        |
+    1588.051     1477     982.8       44    SwPowerCap   |========================        |
+    1638.929     1477     982.8       44    SwPowerCap   |========================        |
+    1689.758     1477     984.9       43    SwPowerCap   |========================        |
+    1740.711     1477     984.9       43    SwPowerCap   |========================        |
+    1791.520     1462     986.0       44    SwPowerCap   |========================        |
+    1842.459     1462     986.0       44    SwPowerCap   |========================        |
+    1893.267     1477     986.5       44    SwPowerCap   |========================        |
+    1944.404     1477     986.5       44    SwPowerCap   |========================        |
+    1995.278     1477     985.3       44    SwPowerCap   |========================        |
+    2045.920     1477     985.3       44    SwPowerCap   |========================        |
+    2096.655     1470     986.3       44    SwPowerCap   |========================        |
+Average Runtime: 105.247 us
+Average Throughput: 1305.87 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2150.457 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2080 J (avg 967.5 W over window)
+SM Clock: avg 1477.7 MHz sd 111.1 MHz min 1395 MHz max 1965 MHz
+Power: avg 795.9 W min 248.935 W max 992.551 W
+Temp: avg 41.9 C min 28 C max 45 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.229     1965     248.9       28          none   |================================|
+      61.280     1965     248.9       28          none   |================================|
+     112.199     1485     327.6       37    SwPowerCap   |========================        |
+     163.246     1485     327.6       37    SwPowerCap   |========================        |
+     214.264     1492     399.2       38    SwPowerCap   |========================        |
+     265.335     1492     399.2       38    SwPowerCap   |========================        |
+     316.416     1477     460.6       40    SwPowerCap   |========================        |
+     367.423     1477     460.6       40    SwPowerCap   |========================        |
+     418.542     1500     556.4       41    SwPowerCap   |========================        |
+     469.569     1500     556.4       41    SwPowerCap   |========================        |
+     519.712     1395     629.3       42    SwPowerCap   |=======================         |
+     570.565     1395     629.3       42    SwPowerCap   |=======================         |
+     621.574     1447     701.6       42    SwPowerCap   |========================        |
+     672.612     1447     701.6       42    SwPowerCap   |========================        |
+     723.616     1447     772.1       42    SwPowerCap   |========================        |
+     774.684     1447     772.1       42    SwPowerCap   |========================        |
+     825.650     1447     844.4       43    SwPowerCap   |========================        |
+     876.710     1447     844.4       43    SwPowerCap   |========================        |
+     927.586     1447     916.9       43    SwPowerCap   |========================        |
+     978.666     1447     916.9       43    SwPowerCap   |========================        |
+    1029.698     1447     990.9       43    SwPowerCap   |========================        |
+    1080.693     1447     990.9       43    SwPowerCap   |========================        |
+    1131.604     1447     992.6       44    SwPowerCap   |========================        |
+    1182.654     1447     992.6       44    SwPowerCap   |========================        |
+    1233.653     1455     989.2       44    SwPowerCap   |========================        |
+    1284.628     1455     989.2       44    SwPowerCap   |========================        |
+    1335.675     1447     987.5       44    SwPowerCap   |========================        |
+    1386.550     1447     987.5       44    SwPowerCap   |========================        |
+    1437.525     1432     984.0       44    SwPowerCap   |=======================         |
+    1488.411     1432     984.0       44    SwPowerCap   |=======================         |
+    1539.373     1447     979.2       44    SwPowerCap   |========================        |
+    1590.163     1447     979.2       44    SwPowerCap   |========================        |
+    1641.146     1462     984.2       44    SwPowerCap   |========================        |
+    1692.055     1462     984.2       44    SwPowerCap   |========================        |
+    1743.110     1447     985.6       44    SwPowerCap   |========================        |
+    1794.107     1455     985.6       44    SwPowerCap   |========================        |
+    1845.076     1455     986.3       44    SwPowerCap   |========================        |
+    1896.063     1455     987.9       44    SwPowerCap   |========================        |
+    1946.917     1455     987.9       44    SwPowerCap   |========================        |
+    1997.873     1432     988.3       45    SwPowerCap   |=======================         |
+    2048.215     1432     988.3       45    SwPowerCap   |=======================         |
+    2099.173     1455     989.1       45    SwPowerCap   |========================        |
+Average Runtime: 107.174 us
+Average Throughput: 1282.39 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2138.660 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2085 J (avg 975.0 W over window)
+SM Clock: avg 1469.3 MHz sd 114.6 MHz min 1342 MHz max 1965 MHz
+Power: avg 796.2 W min 246.843 W max 1001.18 W
+Temp: avg 51.9 C min 37 C max 55 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.649     1965     246.8       37          none   |================================|
+      61.791     1965     246.8       37          none   |================================|
+     112.840     1530     295.3       47          none   |=========================       |
+     163.770     1530     295.3       47          none   |=========================       |
+     213.963     1410     375.2       48    SwPowerCap   |=======================         |
+     264.874     1410     375.2       48    SwPowerCap   |=======================         |
+     315.060     1462     456.0       50    SwPowerCap   |========================        |
+     365.983     1462     456.0       50    SwPowerCap   |========================        |
+     416.213     1470     546.8       51    SwPowerCap   |========================        |
+     467.113     1470     546.8       51    SwPowerCap   |========================        |
+     517.253     1455     624.6       52    SwPowerCap   |========================        |
+     568.175     1455     624.6       52    SwPowerCap   |========================        |
+     618.304     1342     687.8       52    SwPowerCap   |======================          |
+     669.170     1402     687.8       52    SwPowerCap   |=======================         |
+     719.318     1402     754.3       52    SwPowerCap   |=======================         |
+     770.116     1417     826.8       52    SwPowerCap   |=======================         |
+     821.239     1417     826.8       52    SwPowerCap   |=======================         |
+     872.079     1440     900.6       53    SwPowerCap   |=======================         |
+     922.229     1440     900.6       53    SwPowerCap   |=======================         |
+     973.052     1455     989.7       53    SwPowerCap   |========================        |
+    1024.186     1455     989.7       53    SwPowerCap   |========================        |
+    1074.954     1455    1001.2       53    SwPowerCap   |========================        |
+    1125.206     1455    1001.2       53    SwPowerCap   |========================        |
+    1175.949     1440     995.8       54    SwPowerCap   |=======================         |
+    1226.294     1440     995.8       54    SwPowerCap   |=======================         |
+    1277.211     1455     992.4       54    SwPowerCap   |========================        |
+    1327.738     1455     992.4       54    SwPowerCap   |========================        |
+    1378.631     1447     988.2       54    SwPowerCap   |========================        |
+    1428.959     1447     988.2       54    SwPowerCap   |========================        |
+    1479.871     1447     984.1       54    SwPowerCap   |========================        |
+    1530.011     1447     984.1       54    SwPowerCap   |========================        |
+    1580.907     1440     983.1       54    SwPowerCap   |=======================         |
+    1631.235     1440     983.1       54    SwPowerCap   |=======================         |
+    1682.134     1440     987.2       54    SwPowerCap   |=======================         |
+    1732.529     1440     987.2       54    SwPowerCap   |=======================         |
+    1783.430     1455     988.7       55    SwPowerCap   |========================        |
+    1833.813     1455     988.7       55    SwPowerCap   |========================        |
+    1884.674     1440     989.3       55    SwPowerCap   |=======================         |
+    1934.958     1440     989.3       55    SwPowerCap   |=======================         |
+    1985.695     1440     989.2       55    SwPowerCap   |=======================         |
+    2036.504     1440     989.2       55    SwPowerCap   |=======================         |
+    2087.257     1440     988.3       55    SwPowerCap   |=======================         |
+Average Runtime: 106.155 us
+Average Throughput: 1294.71 TFLOP/s
+
+Shape: 4096 * 4096 * 4096
+Allocated device memory
+Initialized device memory
+Window: 2152.128 ms (42 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 2135 J (avg 992.4 W over window)
+SM Clock: avg 1495.8 MHz sd 131.1 MHz min 1440 MHz max 1965 MHz
+Power: avg 808.2 W min 216.999 W max 1017.14 W
+Temp: avg 50.0 C min 34 C max 54 C
+Throttle: SwPowerCap
+
+Trace (42 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.216     1965     217.0       34          none   |================================|
+      75.169     1965     281.7       34          none   |================================|
+     126.230     1965     281.7       34          none   |================================|
+     176.947     1462     369.7       44    SwPowerCap   |========================        |
+     227.270     1462     369.7       44    SwPowerCap   |========================        |
+     277.999     1477     446.0       45    SwPowerCap   |========================        |
+     328.200     1477     446.0       45    SwPowerCap   |========================        |
+     378.909     1507     523.2       47    SwPowerCap   |=========================       |
+     429.047     1507     523.2       47    SwPowerCap   |=========================       |
+     479.872     1500     617.3       49    SwPowerCap   |========================        |
+     530.248     1500     617.3       49    SwPowerCap   |========================        |
+     581.107     1440     691.4       50    SwPowerCap   |=======================         |
+     631.370     1440     691.4       50    SwPowerCap   |=======================         |
+     682.251     1455     764.0       50    SwPowerCap   |========================        |
+     732.456     1455     764.0       50    SwPowerCap   |========================        |
+     783.341     1447     838.0       51    SwPowerCap   |========================        |
+     833.601     1447     838.0       51    SwPowerCap   |========================        |
+     884.449     1447     909.8       51    SwPowerCap   |========================        |
+     934.849     1447     909.8       51    SwPowerCap   |========================        |
+     985.698     1462     984.8       52    SwPowerCap   |========================        |
+    1036.172     1462     984.8       52    SwPowerCap   |========================        |
+    1087.079     1462    1017.1       52    SwPowerCap   |========================        |
+    1137.370     1462    1017.1       52    SwPowerCap   |========================        |
+    1188.113     1455     998.5       53    SwPowerCap   |========================        |
+    1238.306     1455     998.5       53    SwPowerCap   |========================        |
+    1289.049     1455     997.4       53    SwPowerCap   |========================        |
+    1340.174     1455     997.4       53    SwPowerCap   |========================        |
+    1390.995     1447     991.9       53    SwPowerCap   |========================        |
+    1442.026     1447     991.9       53    SwPowerCap   |========================        |
+    1492.815     1462     989.5       53    SwPowerCap   |========================        |
+    1543.886     1462     989.5       53    SwPowerCap   |========================        |
+    1594.644     1455     987.4       53    SwPowerCap   |========================        |
+    1645.747     1455     987.4       53    SwPowerCap   |========================        |
+    1696.459     1455     989.4       53    SwPowerCap   |========================        |
+    1746.565     1455     989.4       53    SwPowerCap   |========================        |
+    1797.269     1447     990.2       54    SwPowerCap   |========================        |
+    1847.610     1447     990.2       54    SwPowerCap   |========================        |
+    1898.462     1455     991.7       54    SwPowerCap   |========================        |
+    1948.838     1455     991.7       54    SwPowerCap   |========================        |
+    1999.746     1447     991.0       54    SwPowerCap   |========================        |
+    2050.039     1447     991.0       54    SwPowerCap   |========================        |
+    2100.852     1455     989.0       54    SwPowerCap   |========================        |
+Average Runtime: 106.152 us
+Average Throughput: 1294.74 TFLOP/s
 
 Shape: 8192 * 8192 * 8192
 Allocated device memory
@@ -971,3 +1998,1178 @@ Trace (79 samples):
     3992.969     1275     983.0       46    SwPowerCap   |=====================           |
 Average Runtime: 810.775 us
 Average Throughput: 1356.13 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5198.485 ms (100 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5175 J (avg 995.5 W over window)
+SM Clock: avg 1233.4 MHz sd 109.0 MHz min 1177 MHz max 1965 MHz
+Power: avg 917.1 W min 231.868 W max 1009.75 W
+Temp: avg 52.5 C min 35 C max 55 C
+Throttle: SwPowerCap
+
+Trace (100 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       1.868     1965     231.9       35          none   |================================|
+      60.657     1965     231.9       35          none   |================================|
+     111.483     1305     324.6       44    SwPowerCap   |=====================           |
+     163.583     1305     324.6       44    SwPowerCap   |=====================           |
+     214.945     1297     407.6       46    SwPowerCap   |=====================           |
+     266.993     1297     407.6       46    SwPowerCap   |=====================           |
+     318.355     1305     487.9       48    SwPowerCap   |=====================           |
+     370.199     1305     487.9       48    SwPowerCap   |=====================           |
+     421.665     1305     564.5       49    SwPowerCap   |=====================           |
+     473.127     1305     564.5       49    SwPowerCap   |=====================           |
+     524.153     1305     640.5       50    SwPowerCap   |=====================           |
+     576.028     1305     640.5       50    SwPowerCap   |=====================           |
+     626.588     1215     711.6       50    SwPowerCap   |====================            |
+     678.740     1215     711.6       50    SwPowerCap   |====================            |
+     729.324     1222     786.0       51    SwPowerCap   |====================            |
+     781.078     1222     786.0       51    SwPowerCap   |====================            |
+     832.389     1207     860.4       52    SwPowerCap   |====================            |
+     883.836     1207     860.4       52    SwPowerCap   |====================            |
+     935.374     1215     920.7       52    SwPowerCap   |====================            |
+     986.879     1215     920.7       52    SwPowerCap   |====================            |
+    1038.491     1222    1009.8       52    SwPowerCap   |====================            |
+    1089.742     1222    1009.8       52    SwPowerCap   |====================            |
+    1140.693     1207    1003.7       52    SwPowerCap   |====================            |
+    1192.586     1207    1003.7       52    SwPowerCap   |====================            |
+    1244.032     1215    1001.1       53    SwPowerCap   |====================            |
+    1296.015     1215    1001.1       53    SwPowerCap   |====================            |
+    1347.088     1222     998.9       53    SwPowerCap   |====================            |
+    1398.874     1222     998.9       53    SwPowerCap   |====================            |
+    1451.118     1222     996.7       53    SwPowerCap   |====================            |
+    1503.003     1222     996.7       53    SwPowerCap   |====================            |
+    1554.928     1222     994.1       53    SwPowerCap   |====================            |
+    1606.360     1222     996.6       53    SwPowerCap   |====================            |
+    1658.255     1222     996.6       53    SwPowerCap   |====================            |
+    1710.528     1222     996.9       53    SwPowerCap   |====================            |
+    1762.504     1222     996.9       53    SwPowerCap   |====================            |
+    1814.286     1192     996.9       53    SwPowerCap   |===================             |
+    1865.671     1192     996.9       53    SwPowerCap   |===================             |
+    1917.856     1200     997.1       53    SwPowerCap   |====================            |
+    1970.044     1200     997.1       53    SwPowerCap   |====================            |
+    2021.857     1230     996.8       53    SwPowerCap   |====================            |
+    2074.429     1230     996.8       53    SwPowerCap   |====================            |
+    2126.564     1192     996.8       53    SwPowerCap   |===================             |
+    2179.332     1192     996.8       53    SwPowerCap   |===================             |
+    2230.837     1200     996.8       53    SwPowerCap   |====================            |
+    2282.617     1200     996.8       53    SwPowerCap   |====================            |
+    2334.130     1192     996.6       54    SwPowerCap   |===================             |
+    2386.899     1192     996.6       54    SwPowerCap   |===================             |
+    2438.783     1200     996.6       54    SwPowerCap   |====================            |
+    2491.281     1200     996.6       54    SwPowerCap   |====================            |
+    2542.675     1207     996.8       54    SwPowerCap   |====================            |
+    2595.000     1207     996.8       54    SwPowerCap   |====================            |
+    2647.500     1222     996.9       54    SwPowerCap   |====================            |
+    2699.107     1222     996.9       54    SwPowerCap   |====================            |
+    2751.011     1207     996.9       54    SwPowerCap   |====================            |
+    2803.027     1207     996.9       54    SwPowerCap   |====================            |
+    2855.469     1207     997.2       54    SwPowerCap   |====================            |
+    2907.566     1207     997.2       54    SwPowerCap   |====================            |
+    2959.585     1222     997.4       54    SwPowerCap   |====================            |
+    3010.648     1222     997.4       54    SwPowerCap   |====================            |
+    3062.951     1222     997.4       54    SwPowerCap   |====================            |
+    3115.531     1237     997.1       54    SwPowerCap   |====================            |
+    3167.622     1237     997.1       54    SwPowerCap   |====================            |
+    3219.084     1192     997.4       54    SwPowerCap   |===================             |
+    3271.399     1192     997.4       54    SwPowerCap   |===================             |
+    3322.811     1215     997.7       54    SwPowerCap   |====================            |
+    3375.189     1215     997.7       54    SwPowerCap   |====================            |
+    3428.045     1215     998.0       54    SwPowerCap   |====================            |
+    3479.923     1215     998.0       54    SwPowerCap   |====================            |
+    3531.777     1185     997.5       54    SwPowerCap   |===================             |
+    3583.293     1185     997.5       54    SwPowerCap   |===================             |
+    3635.115     1200     997.1       54    SwPowerCap   |====================            |
+    3686.948     1200     997.1       54    SwPowerCap   |====================            |
+    3739.170     1207     997.3       54    SwPowerCap   |====================            |
+    3790.748     1207     997.3       54    SwPowerCap   |====================            |
+    3842.468     1222     997.4       54    SwPowerCap   |====================            |
+    3894.618     1222     997.4       54    SwPowerCap   |====================            |
+    3946.678     1207     997.5       54    SwPowerCap   |====================            |
+    3998.769     1207     997.5       54    SwPowerCap   |====================            |
+    4049.967     1207     997.4       54    SwPowerCap   |====================            |
+    4102.305     1207     997.4       54    SwPowerCap   |====================            |
+    4154.527     1222     998.7       54    SwPowerCap   |====================            |
+    4205.930     1222     998.7       54    SwPowerCap   |====================            |
+    4258.305     1200     998.5       54    SwPowerCap   |====================            |
+    4310.643     1200     998.1       54    SwPowerCap   |====================            |
+    4362.648     1200     998.1       54    SwPowerCap   |====================            |
+    4414.674     1207     998.0       54    SwPowerCap   |====================            |
+    4466.754     1207     998.0       54    SwPowerCap   |====================            |
+    4518.720     1200     997.9       54    SwPowerCap   |====================            |
+    4570.412     1200     997.9       54    SwPowerCap   |====================            |
+    4622.765     1177     998.1       54    SwPowerCap   |===================             |
+    4674.649     1177     998.1       54    SwPowerCap   |===================             |
+    4726.660     1185     997.8       55    SwPowerCap   |===================             |
+    4778.572     1185     997.8       55    SwPowerCap   |===================             |
+    4830.692     1200     997.8       54    SwPowerCap   |====================            |
+    4883.282     1200     997.8       54    SwPowerCap   |====================            |
+    4935.568     1200     997.9       55    SwPowerCap   |====================            |
+    4987.319     1200     997.9       55    SwPowerCap   |====================            |
+    5039.638     1222     998.3       55    SwPowerCap   |====================            |
+    5091.516     1222     998.3       55    SwPowerCap   |====================            |
+    5143.714     1207     997.9       55    SwPowerCap   |====================            |
+Average Runtime: 6218.31 us
+Average Throughput: 1414.55 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5133.412 ms (101 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5045 J (avg 982.8 W over window)
+SM Clock: avg 1287.1 MHz sd 79.0 MHz min 1222 MHz max 1965 MHz
+Power: avg 913.2 W min 221.525 W max 1013.76 W
+Temp: avg 49.2 C min 32 C max 51 C
+Throttle: SwPowerCap
+
+Trace (101 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.759     1965     221.5       32          none   |================================|
+      66.737     1357     273.1       39          none   |======================          |
+     117.690     1357     273.1       39          none   |======================          |
+     168.075     1350     360.3       42    SwPowerCap   |======================          |
+     219.082     1350     360.3       42    SwPowerCap   |======================          |
+     269.526     1380     442.5       44    SwPowerCap   |======================          |
+     320.557     1380     442.5       44    SwPowerCap   |======================          |
+     371.010     1365     528.1       45    SwPowerCap   |======================          |
+     422.083     1365     528.1       45    SwPowerCap   |======================          |
+     472.642     1387     610.0       47    SwPowerCap   |=======================         |
+     523.625     1387     610.0       47    SwPowerCap   |=======================         |
+     573.989     1222     684.4       47    SwPowerCap   |====================            |
+     624.920     1222     684.4       47    SwPowerCap   |====================            |
+     675.199     1230     756.6       47    SwPowerCap   |====================            |
+     726.107     1230     756.6       47    SwPowerCap   |====================            |
+     776.278     1275     829.8       48    SwPowerCap   |=====================           |
+     827.180     1275     829.8       48    SwPowerCap   |=====================           |
+     877.450     1275     903.4       48    SwPowerCap   |=====================           |
+     928.354     1275     903.4       48    SwPowerCap   |=====================           |
+     978.624     1282     977.0       49    SwPowerCap   |=====================           |
+    1028.923     1282     977.0       49    SwPowerCap   |=====================           |
+    1079.392     1305    1013.8       49    SwPowerCap   |=====================           |
+    1130.335     1305    1013.8       49    SwPowerCap   |=====================           |
+    1180.752     1305    1003.5       49    SwPowerCap   |=====================           |
+    1231.726     1305    1003.5       49    SwPowerCap   |=====================           |
+    1282.052     1290    1000.3       49    SwPowerCap   |=====================           |
+    1333.054     1290    1000.3       49    SwPowerCap   |=====================           |
+    1383.394     1237     994.2       50    SwPowerCap   |====================            |
+    1434.342     1237     994.2       50    SwPowerCap   |====================            |
+    1484.797     1297     987.2       50    SwPowerCap   |=====================           |
+    1535.728     1297     987.2       50    SwPowerCap   |=====================           |
+    1585.987     1275     986.5       50    SwPowerCap   |=====================           |
+    1636.844     1275     986.5       50    SwPowerCap   |=====================           |
+    1686.983     1290     989.3       50    SwPowerCap   |=====================           |
+    1737.898     1290     989.3       50    SwPowerCap   |=====================           |
+    1788.998     1237     991.1       50    SwPowerCap   |====================            |
+    1839.837     1237     991.1       50    SwPowerCap   |====================            |
+    1890.998     1297     991.3       50    SwPowerCap   |=====================           |
+    1941.857     1297     991.3       50    SwPowerCap   |=====================           |
+    1992.055     1305     993.3       50    SwPowerCap   |=====================           |
+    2042.703     1305     993.3       50    SwPowerCap   |=====================           |
+    2093.043     1275     992.2       50    SwPowerCap   |=====================           |
+    2144.046     1275     992.2       50    SwPowerCap   |=====================           |
+    2194.647     1290     990.8       50    SwPowerCap   |=====================           |
+    2245.670     1290     990.8       50    SwPowerCap   |=====================           |
+    2295.972     1275     991.6       50    SwPowerCap   |=====================           |
+    2346.999     1275     991.6       50    SwPowerCap   |=====================           |
+    2397.246     1290     990.7       50    SwPowerCap   |=====================           |
+    2448.178     1290     990.7       50    SwPowerCap   |=====================           |
+    2498.356     1305     991.6       50    SwPowerCap   |=====================           |
+    2549.399     1305     991.6       50    SwPowerCap   |=====================           |
+    2599.655     1237     992.0       50    SwPowerCap   |====================            |
+    2650.587     1237     992.0       50    SwPowerCap   |====================            |
+    2700.988     1237     991.7       50    SwPowerCap   |====================            |
+    2751.868     1237     991.7       50    SwPowerCap   |====================            |
+    2802.196     1237     990.5       50    SwPowerCap   |====================            |
+    2853.044     1237     990.5       50    SwPowerCap   |====================            |
+    2903.333     1297     989.3       50    SwPowerCap   |=====================           |
+    2954.224     1297     989.3       50    SwPowerCap   |=====================           |
+    3004.618     1297     988.5       50    SwPowerCap   |=====================           |
+    3055.511     1297     988.5       50    SwPowerCap   |=====================           |
+    3105.814     1237     989.4       50    SwPowerCap   |====================            |
+    3156.842     1237     989.4       50    SwPowerCap   |====================            |
+    3207.172     1237     989.4       50    SwPowerCap   |====================            |
+    3258.229     1237     989.4       50    SwPowerCap   |====================            |
+    3308.537     1305     988.4       50    SwPowerCap   |=====================           |
+    3359.526     1305     988.4       50    SwPowerCap   |=====================           |
+    3409.744     1237     988.5       50    SwPowerCap   |====================            |
+    3460.734     1237     988.5       50    SwPowerCap   |====================            |
+    3511.002     1305     988.1       51    SwPowerCap   |=====================           |
+    3561.919     1305     988.1       51    SwPowerCap   |=====================           |
+    3612.263     1237     987.9       51    SwPowerCap   |====================            |
+    3663.206     1237     987.9       51    SwPowerCap   |====================            |
+    3713.467     1305     988.9       51    SwPowerCap   |=====================           |
+    3764.397     1237     988.9       51    SwPowerCap   |====================            |
+    3814.714     1237     988.8       50    SwPowerCap   |====================            |
+    3865.552     1237     989.0       50    SwPowerCap   |====================            |
+    3915.835     1237     989.0       51    SwPowerCap   |====================            |
+    3966.697     1305     988.9       51    SwPowerCap   |=====================           |
+    4017.424     1305     988.9       51    SwPowerCap   |=====================           |
+    4068.400     1297     988.5       50    SwPowerCap   |=====================           |
+    4118.617     1297     988.5       50    SwPowerCap   |=====================           |
+    4169.811     1237     988.8       51    SwPowerCap   |====================            |
+    4220.140     1237     988.8       51    SwPowerCap   |====================            |
+    4271.212     1290     989.2       51    SwPowerCap   |=====================           |
+    4321.680     1290     989.2       51    SwPowerCap   |=====================           |
+    4372.750     1297     990.1       51    SwPowerCap   |=====================           |
+    4423.275     1297     990.1       51    SwPowerCap   |=====================           |
+    4474.264     1297     989.8       51    SwPowerCap   |=====================           |
+    4524.524     1297     989.8       51    SwPowerCap   |=====================           |
+    4575.547     1237     988.9       51    SwPowerCap   |====================            |
+    4625.841     1237     988.9       51    SwPowerCap   |====================            |
+    4676.789     1305     989.3       51    SwPowerCap   |=====================           |
+    4726.996     1305     989.3       51    SwPowerCap   |=====================           |
+    4777.834     1237     989.4       51    SwPowerCap   |====================            |
+    4828.117     1237     989.4       51    SwPowerCap   |====================            |
+    4879.005     1237     990.5       51    SwPowerCap   |====================            |
+    4929.283     1237     990.5       51    SwPowerCap   |====================            |
+    4980.115     1237     989.9       51    SwPowerCap   |====================            |
+    5031.068     1237     989.9       51    SwPowerCap   |====================            |
+    5082.093     1305     989.8       51    SwPowerCap   |=====================           |
+Average Runtime: 6149.07 us
+Average Throughput: 1430.47 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5039.744 ms (99 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5007 J (avg 993.5 W over window)
+SM Clock: avg 1369.4 MHz sd 108.4 MHz min 1275 MHz max 1965 MHz
+Power: avg 908.5 W min 215.399 W max 1010.96 W
+Temp: avg 45.0 C min 28 C max 48 C
+Throttle: SwPowerCap
+
+Trace (99 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.364     1965     215.4       28          none   |================================|
+      64.161     1965     242.5       28          none   |================================|
+     115.050     1965     242.5       28          none   |================================|
+     166.229     1350     336.0       37    SwPowerCap   |======================          |
+     217.131     1350     336.0       37    SwPowerCap   |======================          |
+     267.439     1410     417.7       40    SwPowerCap   |=======================         |
+     318.236     1410     417.7       40    SwPowerCap   |=======================         |
+     368.709     1387     505.7       41    SwPowerCap   |=======================         |
+     419.637     1387     505.7       41    SwPowerCap   |=======================         |
+     470.028     1402     586.9       42    SwPowerCap   |=======================         |
+     520.988     1402     586.9       42    SwPowerCap   |=======================         |
+     571.325     1275     664.2       42    SwPowerCap   |=====================           |
+     622.320     1275     664.2       42    SwPowerCap   |=====================           |
+     672.769     1320     734.3       43    SwPowerCap   |=====================           |
+     723.749     1320     734.3       43    SwPowerCap   |=====================           |
+     774.470     1320     806.2       43    SwPowerCap   |=====================           |
+     825.449     1320     806.2       43    SwPowerCap   |=====================           |
+     876.094     1357     881.1       44    SwPowerCap   |======================          |
+     927.057     1357     881.1       44    SwPowerCap   |======================          |
+     977.571     1357     956.3       44    SwPowerCap   |======================          |
+    1028.722     1357     956.3       44    SwPowerCap   |======================          |
+    1079.896     1372    1011.0       44    SwPowerCap   |======================          |
+    1130.823     1372    1011.0       44    SwPowerCap   |======================          |
+    1181.126     1365    1002.1       45    SwPowerCap   |======================          |
+    1231.980     1365    1002.1       45    SwPowerCap   |======================          |
+    1282.421     1357     999.2       45    SwPowerCap   |======================          |
+    1333.223     1357     999.2       45    SwPowerCap   |======================          |
+    1383.691     1365     994.1       45    SwPowerCap   |======================          |
+    1434.504     1365     994.1       45    SwPowerCap   |======================          |
+    1484.962     1372     990.7       45    SwPowerCap   |======================          |
+    1535.913     1372     990.7       45    SwPowerCap   |======================          |
+    1586.265     1372     990.1       45    SwPowerCap   |======================          |
+    1637.261     1372     990.1       45    SwPowerCap   |======================          |
+    1687.658     1372     994.2       46    SwPowerCap   |======================          |
+    1738.627     1372     994.2       46    SwPowerCap   |======================          |
+    1789.327     1342     996.3       45    SwPowerCap   |======================          |
+    1840.366     1372     996.3       45    SwPowerCap   |======================          |
+    1891.092     1372     997.4       46    SwPowerCap   |======================          |
+    1942.098     1342     997.3       46    SwPowerCap   |======================          |
+    1992.652     1342     997.3       46    SwPowerCap   |======================          |
+    2043.435     1327     995.0       45    SwPowerCap   |======================          |
+    2093.646     1327     995.0       45    SwPowerCap   |======================          |
+    2144.479     1372     993.5       46    SwPowerCap   |======================          |
+    2195.641     1372     993.5       46    SwPowerCap   |======================          |
+    2246.548     1357     993.5       46    SwPowerCap   |======================          |
+    2297.708     1357     993.5       46    SwPowerCap   |======================          |
+    2348.520     1380     996.0       47    SwPowerCap   |======================          |
+    2398.938     1380     996.0       47    SwPowerCap   |======================          |
+    2449.820     1342     995.4       46    SwPowerCap   |======================          |
+    2500.342     1342     995.4       46    SwPowerCap   |======================          |
+    2551.284     1305     995.3       46    SwPowerCap   |=====================           |
+    2601.822     1305     995.3       46    SwPowerCap   |=====================           |
+    2652.758     1357     994.9       46    SwPowerCap   |======================          |
+    2703.163     1357     994.9       46    SwPowerCap   |======================          |
+    2754.290     1305     995.4       46    SwPowerCap   |=====================           |
+    2804.617     1305     995.4       46    SwPowerCap   |=====================           |
+    2855.797     1342     995.7       47    SwPowerCap   |======================          |
+    2906.236     1342     995.7       47    SwPowerCap   |======================          |
+    2957.235     1365     994.1       47    SwPowerCap   |======================          |
+    3007.827     1365     994.1       47    SwPowerCap   |======================          |
+    3058.839     1357     994.6       46    SwPowerCap   |======================          |
+    3109.056     1357     994.6       46    SwPowerCap   |======================          |
+    3160.075     1335     994.8       46    SwPowerCap   |======================          |
+    3210.447     1335     994.8       46    SwPowerCap   |======================          |
+    3261.468     1342     992.5       47    SwPowerCap   |======================          |
+    3311.670     1342     992.5       47    SwPowerCap   |======================          |
+    3362.829     1327     990.5       47    SwPowerCap   |======================          |
+    3413.956     1327     990.5       47    SwPowerCap   |======================          |
+    3464.135     1342     990.7       47    SwPowerCap   |======================          |
+    3514.591     1342     990.7       47    SwPowerCap   |======================          |
+    3564.915     1365     989.4       47    SwPowerCap   |======================          |
+    3615.125     1365     989.4       47    SwPowerCap   |======================          |
+    3665.331     1342     991.3       47    SwPowerCap   |======================          |
+    3715.485     1342     991.3       47    SwPowerCap   |======================          |
+    3765.844     1335     989.2       47    SwPowerCap   |======================          |
+    3816.055     1335     989.2       47    SwPowerCap   |======================          |
+    3866.291     1372     988.5       47    SwPowerCap   |======================          |
+    3917.481     1372     988.5       47    SwPowerCap   |======================          |
+    3967.647     1305     989.8       47    SwPowerCap   |=====================           |
+    4018.639     1305     989.8       47    SwPowerCap   |=====================           |
+    4069.727     1305     989.4       47    SwPowerCap   |=====================           |
+    4120.882     1305     989.4       47    SwPowerCap   |=====================           |
+    4171.957     1365     988.6       47    SwPowerCap   |======================          |
+    4223.052     1365     988.6       47    SwPowerCap   |======================          |
+    4274.051     1357     988.7       47    SwPowerCap   |======================          |
+    4325.096     1357     988.7       47    SwPowerCap   |======================          |
+    4376.199     1372     988.4       48    SwPowerCap   |======================          |
+    4427.165     1372     988.4       48    SwPowerCap   |======================          |
+    4478.407     1372     989.4       48    SwPowerCap   |======================          |
+    4529.597     1372     989.4       48    SwPowerCap   |======================          |
+    4580.767     1365     989.9       48    SwPowerCap   |======================          |
+    4631.902     1365     989.9       48    SwPowerCap   |======================          |
+    4683.130     1342     989.5       48    SwPowerCap   |======================          |
+    4734.266     1342     989.5       48    SwPowerCap   |======================          |
+    4784.426     1327     990.9       48    SwPowerCap   |======================          |
+    4835.360     1327     990.9       48    SwPowerCap   |======================          |
+    4886.456     1335     990.1       47    SwPowerCap   |======================          |
+    4937.510     1335     990.1       47    SwPowerCap   |======================          |
+    4988.642     1372     989.2       48    SwPowerCap   |======================          |
+Average Runtime: 6071.49 us
+Average Throughput: 1448.75 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5093.427 ms (100 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5063 J (avg 994.1 W over window)
+SM Clock: avg 1257.6 MHz sd 134.3 MHz min 1140 MHz max 1965 MHz
+Power: avg 915.1 W min 228.38 W max 1025.75 W
+Temp: avg 47.6 C min 32 C max 50 C
+Throttle: SwPowerCap
+
+Trace (100 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.721     1965     228.4       32          none   |================================|
+      63.513     1965     252.8       33          none   |================================|
+     114.496     1965     252.8       33          none   |================================|
+     165.275     1552     356.6       43          none   |=========================       |
+     216.321     1552     356.6       43          none   |=========================       |
+     267.081     1320     436.8       43    SwPowerCap   |=====================           |
+     318.274     1320     436.8       43    SwPowerCap   |=====================           |
+     369.118     1282     520.0       45    SwPowerCap   |=====================           |
+     419.391     1282     520.0       45    SwPowerCap   |=====================           |
+     470.187     1275     598.0       45    SwPowerCap   |=====================           |
+     520.398     1275     598.0       45    SwPowerCap   |=====================           |
+     571.208     1140     670.7       45    SwPowerCap   |===================             |
+     621.362     1140     670.7       45    SwPowerCap   |===================             |
+     672.253     1177     742.2       46    SwPowerCap   |===================             |
+     722.467     1177     742.2       46    SwPowerCap   |===================             |
+     773.385     1237     817.1       46    SwPowerCap   |====================            |
+     823.873     1237     817.1       46    SwPowerCap   |====================            |
+     874.795     1237     890.7       47    SwPowerCap   |====================            |
+     925.034     1237     890.7       47    SwPowerCap   |====================            |
+     975.935     1237     965.8       47    SwPowerCap   |====================            |
+    1026.069     1237     965.8       47    SwPowerCap   |====================            |
+    1077.059     1215    1025.7       47    SwPowerCap   |====================            |
+    1127.381     1230    1025.7       47    SwPowerCap   |====================            |
+    1178.307     1230    1003.4       47    SwPowerCap   |====================            |
+    1228.417     1230    1003.4       47    SwPowerCap   |====================            |
+    1279.244     1230    1000.0       47    SwPowerCap   |====================            |
+    1329.390     1237     996.0       47    SwPowerCap   |====================            |
+    1380.114     1237     996.0       47    SwPowerCap   |====================            |
+    1431.261     1222     991.6       48    SwPowerCap   |====================            |
+    1482.047     1222     991.6       48    SwPowerCap   |====================            |
+    1532.167     1230     992.1       48    SwPowerCap   |====================            |
+    1582.955     1230     992.1       48    SwPowerCap   |====================            |
+    1634.050     1230     995.9       48    SwPowerCap   |====================            |
+    1684.854     1230     995.9       48    SwPowerCap   |====================            |
+    1735.749     1230     996.9       48    SwPowerCap   |====================            |
+    1786.749     1230     996.9       48    SwPowerCap   |====================            |
+    1837.881     1222     996.5       48    SwPowerCap   |====================            |
+    1888.972     1222     996.5       48    SwPowerCap   |====================            |
+    1939.929     1215     995.5       48    SwPowerCap   |====================            |
+    1991.059     1215     995.5       48    SwPowerCap   |====================            |
+    2041.900     1230     995.0       48    SwPowerCap   |====================            |
+    2092.838     1230     995.0       48    SwPowerCap   |====================            |
+    2142.990     1230     995.1       48    SwPowerCap   |====================            |
+    2194.056     1230     995.1       48    SwPowerCap   |====================            |
+    2244.178     1222     996.3       48    SwPowerCap   |====================            |
+    2295.356     1222     996.3       48    SwPowerCap   |====================            |
+    2346.473     1222     996.3       48    SwPowerCap   |====================            |
+    2396.630     1222     996.3       48    SwPowerCap   |====================            |
+    2447.802     1230     996.6       49    SwPowerCap   |====================            |
+    2497.949     1230     996.6       49    SwPowerCap   |====================            |
+    2548.051     1222     996.5       48    SwPowerCap   |====================            |
+    2598.269     1222     996.5       48    SwPowerCap   |====================            |
+    2649.397     1230     996.7       49    SwPowerCap   |====================            |
+    2700.496     1230     996.7       49    SwPowerCap   |====================            |
+    2750.688     1237     996.9       49    SwPowerCap   |====================            |
+    2801.694     1237     996.9       49    SwPowerCap   |====================            |
+    2852.824     1237     996.7       49    SwPowerCap   |====================            |
+    2903.877     1237     996.7       49    SwPowerCap   |====================            |
+    2954.826     1230     997.1       49    SwPowerCap   |====================            |
+    3005.642     1230     997.1       49    SwPowerCap   |====================            |
+    3056.696     1230     997.1       49    SwPowerCap   |====================            |
+    3107.808     1230     997.1       49    SwPowerCap   |====================            |
+    3158.783     1222     997.4       49    SwPowerCap   |====================            |
+    3209.858     1222     997.4       49    SwPowerCap   |====================            |
+    3260.904     1222     996.7       49    SwPowerCap   |====================            |
+    3311.928     1222     996.7       49    SwPowerCap   |====================            |
+    3362.961     1222     996.5       49    SwPowerCap   |====================            |
+    3413.969     1222     996.5       49    SwPowerCap   |====================            |
+    3464.932     1230     996.7       49    SwPowerCap   |====================            |
+    3515.949     1230     996.7       49    SwPowerCap   |====================            |
+    3566.979     1237     996.5       49    SwPowerCap   |====================            |
+    3618.030     1237     996.5       49    SwPowerCap   |====================            |
+    3669.049     1222     996.3       49    SwPowerCap   |====================            |
+    3720.154     1222     996.3       49    SwPowerCap   |====================            |
+    3770.288     1230     995.9       49    SwPowerCap   |====================            |
+    3820.467     1230     995.9       49    SwPowerCap   |====================            |
+    3871.646     1222     995.9       49    SwPowerCap   |====================            |
+    3922.766     1222     995.9       49    SwPowerCap   |====================            |
+    3973.851     1230     995.9       49    SwPowerCap   |====================            |
+    4024.551     1230     995.9       49    SwPowerCap   |====================            |
+    4075.628     1230     995.7       49    SwPowerCap   |====================            |
+    4126.708     1230     995.7       49    SwPowerCap   |====================            |
+    4177.760     1222     996.0       50    SwPowerCap   |====================            |
+    4228.937     1222     996.0       50    SwPowerCap   |====================            |
+    4280.090     1230     996.3       50    SwPowerCap   |====================            |
+    4330.348     1230     996.3       50    SwPowerCap   |====================            |
+    4381.472     1222     996.4       50    SwPowerCap   |====================            |
+    4432.615     1222     996.4       50    SwPowerCap   |====================            |
+    4483.720     1237     996.4       50    SwPowerCap   |====================            |
+    4534.859     1237     996.4       50    SwPowerCap   |====================            |
+    4585.976     1222     996.8       50    SwPowerCap   |====================            |
+    4637.044     1222     996.8       50    SwPowerCap   |====================            |
+    4688.121     1230     997.2       50    SwPowerCap   |====================            |
+    4738.387     1230     997.2       50    SwPowerCap   |====================            |
+    4789.282     1222     997.1       50    SwPowerCap   |====================            |
+    4839.427     1222     997.1       50    SwPowerCap   |====================            |
+    4890.372     1230     997.2       50    SwPowerCap   |====================            |
+    4940.586     1230     997.2       50    SwPowerCap   |====================            |
+    4991.508     1222     997.2       50    SwPowerCap   |====================            |
+    5042.268     1222     997.2       50    SwPowerCap   |====================            |
+Average Runtime: 6125.38 us
+Average Throughput: 1436.01 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5141.848 ms (101 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5107 J (avg 993.3 W over window)
+SM Clock: avg 1351.9 MHz sd 108.4 MHz min 1290 MHz max 1965 MHz
+Power: avg 910.1 W min 207.895 W max 1021.55 W
+Temp: avg 45.8 C min 29 C max 48 C
+Throttle: SwPowerCap
+
+Trace (101 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.194     1965     207.9       29          none   |================================|
+      62.802     1965     254.6       34          none   |================================|
+     113.570     1965     254.6       34          none   |================================|
+     164.411     1290     348.6       39    SwPowerCap   |=====================           |
+     215.169     1290     348.6       39    SwPowerCap   |=====================           |
+     265.943     1350     431.6       40    SwPowerCap   |======================          |
+     316.860     1350     431.6       40    SwPowerCap   |======================          |
+     367.618     1380     514.9       42    SwPowerCap   |======================          |
+     418.571     1380     514.9       42    SwPowerCap   |======================          |
+     469.329     1365     600.5       43    SwPowerCap   |======================          |
+     520.362     1365     600.5       43    SwPowerCap   |======================          |
+     571.068     1290     675.8       43    SwPowerCap   |=====================           |
+     622.036     1290     675.8       43    SwPowerCap   |=====================           |
+     672.743     1342     752.2       43    SwPowerCap   |======================          |
+     723.834     1342     752.2       43    SwPowerCap   |======================          |
+     774.502     1312     827.3       44    SwPowerCap   |=====================           |
+     825.538     1312     827.3       44    SwPowerCap   |=====================           |
+     876.232     1320     888.2       44    SwPowerCap   |=====================           |
+     927.196     1320     888.2       44    SwPowerCap   |=====================           |
+     977.910     1297     977.9       45    SwPowerCap   |=====================           |
+    1028.415     1297     977.9       45    SwPowerCap   |=====================           |
+    1079.234     1297    1021.6       45    SwPowerCap   |=====================           |
+    1130.220     1297    1021.6       45    SwPowerCap   |=====================           |
+    1181.048     1335     996.7       45    SwPowerCap   |======================          |
+    1232.081     1335     996.7       45    SwPowerCap   |======================          |
+    1282.813     1335     996.1       45    SwPowerCap   |======================          |
+    1333.039     1335     996.1       45    SwPowerCap   |======================          |
+    1383.966     1335     989.6       46    SwPowerCap   |======================          |
+    1435.072     1335     989.6       46    SwPowerCap   |======================          |
+    1485.902     1335     984.2       46    SwPowerCap   |======================          |
+    1536.112     1335     984.2       46    SwPowerCap   |======================          |
+    1586.946     1320     987.0       46    SwPowerCap   |=====================           |
+    1637.242     1320     987.0       46    SwPowerCap   |=====================           |
+    1688.131     1335     989.4       46    SwPowerCap   |======================          |
+    1738.235     1335     989.4       46    SwPowerCap   |======================          |
+    1789.071     1335     988.6       46    SwPowerCap   |======================          |
+    1840.164     1335     988.6       46    SwPowerCap   |======================          |
+    1891.072     1335     987.2       46    SwPowerCap   |======================          |
+    1942.172     1335     987.2       46    SwPowerCap   |======================          |
+    1992.983     1335     985.7       46    SwPowerCap   |======================          |
+    2043.218     1350     985.6       47    SwPowerCap   |======================          |
+    2094.062     1350     985.6       47    SwPowerCap   |======================          |
+    2145.170     1350     988.0       47    SwPowerCap   |======================          |
+    2196.004     1350     988.0       47    SwPowerCap   |======================          |
+    2247.061     1335     987.4       46    SwPowerCap   |======================          |
+    2297.873     1335     987.4       46    SwPowerCap   |======================          |
+    2348.014     1335     987.3       47    SwPowerCap   |======================          |
+    2398.938     1335     987.3       47    SwPowerCap   |======================          |
+    2450.026     1335     987.7       47    SwPowerCap   |======================          |
+    2500.872     1335     987.7       47    SwPowerCap   |======================          |
+    2550.994     1335     987.3       47    SwPowerCap   |======================          |
+    2601.700     1335     987.3       47    SwPowerCap   |======================          |
+    2652.770     1335     987.6       47    SwPowerCap   |======================          |
+    2703.455     1335     987.6       47    SwPowerCap   |======================          |
+    2754.455     1350     988.5       47    SwPowerCap   |======================          |
+    2805.243     1350     988.5       47    SwPowerCap   |======================          |
+    2856.215     1305     990.6       47    SwPowerCap   |=====================           |
+    2907.014     1305     990.6       47    SwPowerCap   |=====================           |
+    2957.880     1335     990.8       47    SwPowerCap   |======================          |
+    3007.974     1335     990.8       47    SwPowerCap   |======================          |
+    3059.029     1335     990.5       47    SwPowerCap   |======================          |
+    3109.752     1335     990.5       47    SwPowerCap   |======================          |
+    3160.758     1335     989.7       47    SwPowerCap   |======================          |
+    3211.448     1335     989.7       47    SwPowerCap   |======================          |
+    3262.468     1335     990.0       47    SwPowerCap   |======================          |
+    3313.173     1335     990.0       47    SwPowerCap   |======================          |
+    3364.218     1335     990.3       47    SwPowerCap   |======================          |
+    3415.072     1335     990.3       47    SwPowerCap   |======================          |
+    3465.186     1335     990.3       47    SwPowerCap   |======================          |
+    3515.949     1335     990.3       47    SwPowerCap   |======================          |
+    3567.016     1335     990.0       47    SwPowerCap   |======================          |
+    3617.735     1335     990.0       47    SwPowerCap   |======================          |
+    3668.848     1335     990.1       48    SwPowerCap   |======================          |
+    3719.632     1335     990.1       48    SwPowerCap   |======================          |
+    3770.632     1335     989.7       47    SwPowerCap   |======================          |
+    3821.410     1335     989.7       47    SwPowerCap   |======================          |
+    3872.405     1335     987.2       48    SwPowerCap   |======================          |
+    3923.185     1335     987.2       48    SwPowerCap   |======================          |
+    3974.094     1335     987.2       48    SwPowerCap   |======================          |
+    4024.773     1335     987.2       48    SwPowerCap   |======================          |
+    4075.786     1335     987.3       48    SwPowerCap   |======================          |
+    4126.605     1335     987.3       48    SwPowerCap   |======================          |
+    4177.661     1335     987.5       48    SwPowerCap   |======================          |
+    4228.401     1335     987.5       48    SwPowerCap   |======================          |
+    4279.463     1335     987.1       48    SwPowerCap   |======================          |
+    4330.244     1335     987.1       48    SwPowerCap   |======================          |
+    4380.530     1335     987.3       48    SwPowerCap   |======================          |
+    4431.341     1335     987.3       48    SwPowerCap   |======================          |
+    4482.404     1335     986.7       48    SwPowerCap   |======================          |
+    4533.161     1335     986.7       48    SwPowerCap   |======================          |
+    4583.337     1350     987.8       48    SwPowerCap   |======================          |
+    4634.178     1350     987.8       48    SwPowerCap   |======================          |
+    4685.235     1335     989.0       48    SwPowerCap   |======================          |
+    4736.086     1335     989.0       48    SwPowerCap   |======================          |
+    4786.200     1335     989.4       48    SwPowerCap   |======================          |
+    4837.076     1335     989.4       48    SwPowerCap   |======================          |
+    4888.085     1335     989.2       48    SwPowerCap   |======================          |
+    4939.025     1335     989.2       48    SwPowerCap   |======================          |
+    4989.159     1335     989.0       48    SwPowerCap   |======================          |
+    5039.660     1335     989.0       48    SwPowerCap   |======================          |
+    5090.856     1335     988.8       48    SwPowerCap   |======================          |
+Average Runtime: 6169.51 us
+Average Throughput: 1425.74 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5134.701 ms (101 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5130 J (avg 999.2 W over window)
+SM Clock: avg 1341.3 MHz sd 116.7 MHz min 1170 MHz max 1965 MHz
+Power: avg 915.3 W min 237.035 W max 1024.2 W
+Temp: avg 54.2 C min 37 C max 57 C
+Throttle: SwPowerCap
+
+Trace (101 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.699     1965     237.0       37          none   |================================|
+      59.681     1965     260.9       37          none   |================================|
+     110.733     1965     260.9       37          none   |================================|
+     161.171     1507     368.5       48    SwPowerCap   |=========================       |
+     211.852     1507     368.5       48    SwPowerCap   |=========================       |
+     262.927     1357     460.9       49    SwPowerCap   |======================          |
+     313.862     1357     460.9       49    SwPowerCap   |======================          |
+     363.997     1350     539.3       50    SwPowerCap   |======================          |
+     415.906     1350     539.3       50    SwPowerCap   |======================          |
+     466.214     1387     619.2       52    SwPowerCap   |=======================         |
+     517.190     1387     619.2       52    SwPowerCap   |=======================         |
+     567.563     1237     679.3       52    SwPowerCap   |====================            |
+     618.492     1237     679.3       52    SwPowerCap   |====================            |
+     668.932     1170     747.5       51    SwPowerCap   |===================             |
+     719.748     1170     747.5       51    SwPowerCap   |===================             |
+     769.957     1237     835.9       52    SwPowerCap   |====================            |
+     820.804     1237     835.9       52    SwPowerCap   |====================            |
+     871.073     1305     893.1       53    SwPowerCap   |=====================           |
+     922.035     1305     893.1       53    SwPowerCap   |=====================           |
+     972.337     1305     966.7       53    SwPowerCap   |=====================           |
+    1022.968     1305     966.7       53    SwPowerCap   |=====================           |
+    1073.336     1312    1024.2       53    SwPowerCap   |=====================           |
+    1124.307     1312    1024.2       53    SwPowerCap   |=====================           |
+    1174.657     1305    1001.0       54    SwPowerCap   |=====================           |
+    1225.524     1305    1001.0       54    SwPowerCap   |=====================           |
+    1275.761     1312     998.8       54    SwPowerCap   |=====================           |
+    1326.708     1312     998.8       54    SwPowerCap   |=====================           |
+    1377.036     1290     995.2       54    SwPowerCap   |=====================           |
+    1427.992     1290     995.2       54    SwPowerCap   |=====================           |
+    1478.420     1275     989.7       54    SwPowerCap   |=====================           |
+    1529.289     1275     989.7       54    SwPowerCap   |=====================           |
+    1579.646     1305     986.4       54    SwPowerCap   |=====================           |
+    1630.441     1305     986.4       54    SwPowerCap   |=====================           |
+    1681.581     1320     993.4       54    SwPowerCap   |=====================           |
+    1732.342     1320     993.4       54    SwPowerCap   |=====================           |
+    1782.512     1297     993.7       54    SwPowerCap   |=====================           |
+    1833.315     1297     993.7       54    SwPowerCap   |=====================           |
+    1884.445     1312     994.1       54    SwPowerCap   |=====================           |
+    1935.357     1312     994.1       54    SwPowerCap   |=====================           |
+    1985.510     1312     993.7       55    SwPowerCap   |=====================           |
+    2036.629     1312     993.7       55    SwPowerCap   |=====================           |
+    2086.968     1335     992.5       55    SwPowerCap   |======================          |
+    2137.823     1335     992.5       55    SwPowerCap   |======================          |
+    2188.215     1335     990.2       55    SwPowerCap   |======================          |
+    2239.164     1335     990.2       55    SwPowerCap   |======================          |
+    2289.588     1327     988.7       55    SwPowerCap   |======================          |
+    2340.471     1327     988.7       55    SwPowerCap   |======================          |
+    2390.814     1327     988.9       55    SwPowerCap   |======================          |
+    2441.780     1327     988.9       55    SwPowerCap   |======================          |
+    2492.099     1327     989.4       55    SwPowerCap   |======================          |
+    2543.080     1327     989.4       55    SwPowerCap   |======================          |
+    2593.541     1327     990.3       55    SwPowerCap   |======================          |
+    2644.483     1327     990.3       55    SwPowerCap   |======================          |
+    2694.880     1335     990.0       55    SwPowerCap   |======================          |
+    2745.830     1327     990.0       55    SwPowerCap   |======================          |
+    2796.135     1327     990.2       56    SwPowerCap   |======================          |
+    2846.896     1327     990.2       56    SwPowerCap   |======================          |
+    2897.047     1327     991.4       56    SwPowerCap   |======================          |
+    2947.989     1327     991.5       56    SwPowerCap   |======================          |
+    2999.127     1327     991.5       56    SwPowerCap   |======================          |
+    3049.589     1342     992.3       56    SwPowerCap   |======================          |
+    3100.762     1342     992.3       56    SwPowerCap   |======================          |
+    3151.629     1327     992.2       56    SwPowerCap   |======================          |
+    3202.039     1327     992.2       56    SwPowerCap   |======================          |
+    3252.995     1335     992.2       56    SwPowerCap   |======================          |
+    3303.430     1335     992.2       56    SwPowerCap   |======================          |
+    3354.329     1335     992.3       56    SwPowerCap   |======================          |
+    3404.808     1335     992.3       56    SwPowerCap   |======================          |
+    3455.764     1327     992.7       56    SwPowerCap   |======================          |
+    3506.177     1327     992.7       56    SwPowerCap   |======================          |
+    3557.065     1335     992.9       56    SwPowerCap   |======================          |
+    3607.397     1335     992.9       56    SwPowerCap   |======================          |
+    3658.288     1327     992.6       56    SwPowerCap   |======================          |
+    3708.761     1327     992.6       56    SwPowerCap   |======================          |
+    3759.667     1327     992.0       56    SwPowerCap   |======================          |
+    3810.033     1327     992.0       56    SwPowerCap   |======================          |
+    3860.908     1335     991.6       56    SwPowerCap   |======================          |
+    3911.207     1335     991.6       56    SwPowerCap   |======================          |
+    3962.007     1327     992.5       56    SwPowerCap   |======================          |
+    4012.672     1327     992.5       56    SwPowerCap   |======================          |
+    4063.509     1350     993.4       56    SwPowerCap   |======================          |
+    4114.541     1350     993.4       56    SwPowerCap   |======================          |
+    4165.397     1320     993.4       56    SwPowerCap   |=====================           |
+    4216.396     1320     993.4       56    SwPowerCap   |=====================           |
+    4267.269     1327     992.9       57    SwPowerCap   |======================          |
+    4318.309     1327     992.9       57    SwPowerCap   |======================          |
+    4369.242     1327     992.9       57    SwPowerCap   |======================          |
+    4420.364     1327     992.9       57    SwPowerCap   |======================          |
+    4471.434     1327     992.6       57    SwPowerCap   |======================          |
+    4522.518     1327     992.6       57    SwPowerCap   |======================          |
+    4573.634     1327     992.8       57    SwPowerCap   |======================          |
+    4624.637     1327     992.8       57    SwPowerCap   |======================          |
+    4675.677     1335     993.5       57    SwPowerCap   |======================          |
+    4726.659     1335     993.5       57    SwPowerCap   |======================          |
+    4777.493     1312     993.7       57    SwPowerCap   |=====================           |
+    4828.449     1312     993.7       57    SwPowerCap   |=====================           |
+    4879.405     1335     993.9       57    SwPowerCap   |======================          |
+    4930.455     1335     993.9       57    SwPowerCap   |======================          |
+    4981.416     1327     993.6       57    SwPowerCap   |======================          |
+    5032.025     1327     993.6       57    SwPowerCap   |======================          |
+    5083.154     1327     993.6       57    SwPowerCap   |======================          |
+Average Runtime: 6135.72 us
+Average Throughput: 1433.59 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5145.160 ms (101 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5117 J (avg 994.7 W over window)
+SM Clock: avg 1348.1 MHz sd 109.2 MHz min 1312 MHz max 1965 MHz
+Power: avg 909.7 W min 211.238 W max 1013.19 W
+Temp: avg 57.0 C min 41 C max 59 C
+Throttle: SwPowerCap
+
+Trace (101 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.225     1965     211.2       41          none   |================================|
+      57.695     1965     228.7       41          none   |================================|
+     108.537     1965     228.7       41          none   |================================|
+     159.386     1372     320.2       51          none   |======================          |
+     210.369     1372     320.2       51          none   |======================          |
+     261.081     1380     409.5       53    SwPowerCap   |======================          |
+     312.135     1380     409.5       53    SwPowerCap   |======================          |
+     362.877     1380     492.3       54    SwPowerCap   |======================          |
+     412.961     1380     492.3       54    SwPowerCap   |======================          |
+     463.747     1372     574.9       55    SwPowerCap   |======================          |
+     513.870     1372     574.9       55    SwPowerCap   |======================          |
+     564.636     1312     646.2       55    SwPowerCap   |=====================           |
+     615.769     1312     646.2       55    SwPowerCap   |=====================           |
+     666.550     1327     721.2       55    SwPowerCap   |======================          |
+     716.819     1327     721.2       55    SwPowerCap   |======================          |
+     767.615     1327     807.1       56    SwPowerCap   |======================          |
+     817.757     1327     807.1       56    SwPowerCap   |======================          |
+     868.615     1335     881.7       56    SwPowerCap   |======================          |
+     918.722     1335     881.7       56    SwPowerCap   |======================          |
+     969.607     1335     954.6       56    SwPowerCap   |======================          |
+    1020.435     1335     954.6       56    SwPowerCap   |======================          |
+    1071.270     1335    1013.2       57    SwPowerCap   |======================          |
+    1122.363     1335    1013.2       57    SwPowerCap   |======================          |
+    1173.175     1335    1003.5       57    SwPowerCap   |======================          |
+    1223.361     1335    1003.5       57    SwPowerCap   |======================          |
+    1274.172     1335    1001.6       57    SwPowerCap   |======================          |
+    1324.270     1335    1001.6       57    SwPowerCap   |======================          |
+    1375.184     1335     997.7       57    SwPowerCap   |======================          |
+    1426.302     1312     997.7       57    SwPowerCap   |=====================           |
+    1477.175     1312     993.9       57    SwPowerCap   |=====================           |
+    1527.290     1312     989.0       57    SwPowerCap   |=====================           |
+    1578.061     1312     989.0       57    SwPowerCap   |=====================           |
+    1629.177     1335     992.3       57    SwPowerCap   |======================          |
+    1679.947     1335     992.3       57    SwPowerCap   |======================          |
+    1730.948     1335     994.5       57    SwPowerCap   |======================          |
+    1781.816     1335     994.5       57    SwPowerCap   |======================          |
+    1832.897     1327     994.7       57    SwPowerCap   |======================          |
+    1883.848     1327     994.7       57    SwPowerCap   |======================          |
+    1934.927     1335     994.7       58    SwPowerCap   |======================          |
+    1985.905     1335     994.7       58    SwPowerCap   |======================          |
+    2036.180     1312     994.5       58    SwPowerCap   |=====================           |
+    2087.242     1312     994.5       58    SwPowerCap   |=====================           |
+    2138.153     1335     994.0       58    SwPowerCap   |======================          |
+    2189.269     1335     994.0       58    SwPowerCap   |======================          |
+    2240.228     1312     994.1       58    SwPowerCap   |=====================           |
+    2291.253     1312     994.1       58    SwPowerCap   |=====================           |
+    2342.216     1327     994.5       58    SwPowerCap   |======================          |
+    2393.268     1327     994.5       58    SwPowerCap   |======================          |
+    2444.305     1327     994.4       58    SwPowerCap   |======================          |
+    2495.325     1327     994.4       58    SwPowerCap   |======================          |
+    2546.444     1335     995.0       58    SwPowerCap   |======================          |
+    2597.405     1335     995.0       58    SwPowerCap   |======================          |
+    2648.436     1312     994.9       58    SwPowerCap   |=====================           |
+    2699.368     1312     994.9       58    SwPowerCap   |=====================           |
+    2750.385     1312     994.4       58    SwPowerCap   |=====================           |
+    2801.351     1312     994.4       58    SwPowerCap   |=====================           |
+    2852.375     1327     994.3       58    SwPowerCap   |======================          |
+    2903.275     1327     994.3       58    SwPowerCap   |======================          |
+    2954.252     1312     994.5       58    SwPowerCap   |=====================           |
+    3004.322     1312     994.5       58    SwPowerCap   |=====================           |
+    3055.124     1335     994.4       58    SwPowerCap   |======================          |
+    3106.192     1335     994.4       58    SwPowerCap   |======================          |
+    3157.126     1327     993.3       58    SwPowerCap   |======================          |
+    3208.230     1327     993.3       58    SwPowerCap   |======================          |
+    3259.123     1312     993.0       58    SwPowerCap   |=====================           |
+    3310.118     1312     993.0       58    SwPowerCap   |=====================           |
+    3361.087     1312     992.9       58    SwPowerCap   |=====================           |
+    3412.076     1312     992.9       58    SwPowerCap   |=====================           |
+    3463.097     1327     992.5       58    SwPowerCap   |======================          |
+    3514.051     1327     992.5       58    SwPowerCap   |======================          |
+    3565.152     1327     993.1       58    SwPowerCap   |======================          |
+    3616.140     1327     993.1       58    SwPowerCap   |======================          |
+    3667.156     1335     993.4       59    SwPowerCap   |======================          |
+    3718.049     1335     993.4       59    SwPowerCap   |======================          |
+    3769.100     1312     993.1       59    SwPowerCap   |=====================           |
+    3820.069     1312     993.1       59    SwPowerCap   |=====================           |
+    3871.072     1335     993.4       59    SwPowerCap   |======================          |
+    3922.036     1335     993.4       59    SwPowerCap   |======================          |
+    3973.026     1312     993.1       59    SwPowerCap   |=====================           |
+    4024.086     1312     993.1       59    SwPowerCap   |=====================           |
+    4075.043     1335     993.7       59    SwPowerCap   |======================          |
+    4126.042     1327     993.7       59    SwPowerCap   |======================          |
+    4177.011     1327     994.4       59    SwPowerCap   |======================          |
+    4228.036     1335     994.7       59    SwPowerCap   |======================          |
+    4279.065     1335     994.7       59    SwPowerCap   |======================          |
+    4330.096     1327     994.5       59    SwPowerCap   |======================          |
+    4381.152     1327     994.5       59    SwPowerCap   |======================          |
+    4432.142     1327     995.0       59    SwPowerCap   |======================          |
+    4483.211     1327     995.0       59    SwPowerCap   |======================          |
+    4534.222     1312     995.0       59    SwPowerCap   |=====================           |
+    4585.254     1312     995.0       59    SwPowerCap   |=====================           |
+    4636.249     1335     995.2       59    SwPowerCap   |======================          |
+    4687.246     1335     995.2       59    SwPowerCap   |======================          |
+    4738.128     1327     994.8       59    SwPowerCap   |======================          |
+    4789.117     1327     994.8       59    SwPowerCap   |======================          |
+    4840.065     1312     995.1       59    SwPowerCap   |=====================           |
+    4890.940     1312     995.1       59    SwPowerCap   |=====================           |
+    4941.867     1312     994.9       59    SwPowerCap   |=====================           |
+    4992.759     1312     994.9       59    SwPowerCap   |=====================           |
+    5043.098     1335     994.6       59    SwPowerCap   |======================          |
+    5094.081     1335     994.6       59    SwPowerCap   |======================          |
+Average Runtime: 6144.37 us
+Average Throughput: 1431.57 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5121.539 ms (101 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5053 J (avg 986.8 W over window)
+SM Clock: avg 1264.6 MHz sd 131.6 MHz min 1170 MHz max 1965 MHz
+Power: avg 914.0 W min 225.663 W max 1027.11 W
+Temp: avg 52.2 C min 35 C max 54 C
+Throttle: SwPowerCap
+
+Trace (101 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.293     1965     225.7       35          none   |================================|
+      53.520     1965     247.6       42          none   |================================|
+     103.577     1965     247.6       42          none   |================================|
+     154.371     1545     356.5       47          none   |=========================       |
+     204.473     1545     356.5       47          none   |=========================       |
+     255.360     1215     441.1       47    SwPowerCap   |====================            |
+     305.706     1215     441.1       47    SwPowerCap   |====================            |
+     356.599     1335     524.2       49    SwPowerCap   |======================          |
+     406.862     1335     524.2       49    SwPowerCap   |======================          |
+     457.749     1245     603.6       50    SwPowerCap   |====================            |
+     508.061     1245     603.6       50    SwPowerCap   |====================            |
+     558.949     1170     673.5       49    SwPowerCap   |===================             |
+     609.354     1170     673.5       49    SwPowerCap   |===================             |
+     660.250     1185     745.2       50    SwPowerCap   |===================             |
+     710.524     1185     745.2       50    SwPowerCap   |===================             |
+     761.404     1237     818.9       51    SwPowerCap   |====================            |
+     811.623     1237     818.9       51    SwPowerCap   |====================            |
+     862.422     1237     893.5       52    SwPowerCap   |====================            |
+     912.682     1237     893.5       52    SwPowerCap   |====================            |
+     963.498     1237     968.3       52    SwPowerCap   |====================            |
+    1014.367     1237     968.3       52    SwPowerCap   |====================            |
+    1065.158     1260    1027.1       52    SwPowerCap   |=====================           |
+    1115.377     1260    1027.1       52    SwPowerCap   |=====================           |
+    1166.189     1245    1006.0       53    SwPowerCap   |====================            |
+    1216.442     1245    1006.0       53    SwPowerCap   |====================            |
+    1267.332     1222     993.7       53    SwPowerCap   |====================            |
+    1317.602     1222     993.7       53    SwPowerCap   |====================            |
+    1368.516     1230     988.0       53    SwPowerCap   |====================            |
+    1418.901     1230     988.0       53    SwPowerCap   |====================            |
+    1469.849     1237     984.7       53    SwPowerCap   |====================            |
+    1520.276     1237     984.7       53    SwPowerCap   |====================            |
+    1571.081     1237     988.6       53    SwPowerCap   |====================            |
+    1621.322     1237     988.6       53    SwPowerCap   |====================            |
+    1672.143     1215     991.9       53    SwPowerCap   |====================            |
+    1722.312     1215     991.9       53    SwPowerCap   |====================            |
+    1773.083     1237     992.9       53    SwPowerCap   |====================            |
+    1823.226     1237     992.9       53    SwPowerCap   |====================            |
+    1873.928     1237     993.0       53    SwPowerCap   |====================            |
+    1924.014     1237     993.0       53    SwPowerCap   |====================            |
+    1974.721     1237     993.1       53    SwPowerCap   |====================            |
+    2025.102     1237     993.1       53    SwPowerCap   |====================            |
+    2075.924     1237     991.9       53    SwPowerCap   |====================            |
+    2126.043     1237     991.9       53    SwPowerCap   |====================            |
+    2176.866     1215     991.9       53    SwPowerCap   |====================            |
+    2227.161     1215     991.9       53    SwPowerCap   |====================            |
+    2278.052     1237     992.2       53    SwPowerCap   |====================            |
+    2328.452     1237     992.2       53    SwPowerCap   |====================            |
+    2379.380     1245     992.7       53    SwPowerCap   |====================            |
+    2429.695     1245     992.7       53    SwPowerCap   |====================            |
+    2480.563     1230     992.5       53    SwPowerCap   |====================            |
+    2530.896     1230     992.5       53    SwPowerCap   |====================            |
+    2581.759     1237     993.4       53    SwPowerCap   |====================            |
+    2632.095     1237     993.4       53    SwPowerCap   |====================            |
+    2683.024     1237     992.9       53    SwPowerCap   |====================            |
+    2733.276     1237     992.9       53    SwPowerCap   |====================            |
+    2784.081     1230     993.2       53    SwPowerCap   |====================            |
+    2834.242     1230     993.2       53    SwPowerCap   |====================            |
+    2885.005     1237     993.9       53    SwPowerCap   |====================            |
+    2935.243     1252     993.9       53    SwPowerCap   |====================            |
+    2986.045     1252     993.7       53    SwPowerCap   |====================            |
+    3036.387     1260     995.1       53    SwPowerCap   |=====================           |
+    3087.133     1260     995.1       53    SwPowerCap   |=====================           |
+    3137.327     1230     994.4       53    SwPowerCap   |====================            |
+    3188.189     1230     994.4       53    SwPowerCap   |====================            |
+    3238.314     1237     993.7       53    SwPowerCap   |====================            |
+    3289.232     1237     993.7       53    SwPowerCap   |====================            |
+    3339.562     1237     993.6       53    SwPowerCap   |====================            |
+    3390.491     1237     993.6       53    SwPowerCap   |====================            |
+    3440.775     1230     993.7       53    SwPowerCap   |====================            |
+    3491.676     1230     993.7       53    SwPowerCap   |====================            |
+    3541.930     1230     993.9       53    SwPowerCap   |====================            |
+    3592.808     1230     993.9       53    SwPowerCap   |====================            |
+    3642.969     1222     994.1       53    SwPowerCap   |====================            |
+    3693.832     1222     994.1       53    SwPowerCap   |====================            |
+    3744.869     1207     994.1       53    SwPowerCap   |====================            |
+    3795.748     1207     994.1       53    SwPowerCap   |====================            |
+    3846.745     1230     993.3       54    SwPowerCap   |====================            |
+    3897.733     1230     993.3       54    SwPowerCap   |====================            |
+    3948.797     1215     994.1       53    SwPowerCap   |====================            |
+    3999.685     1215     994.1       53    SwPowerCap   |====================            |
+    4049.805     1237     993.4       54    SwPowerCap   |====================            |
+    4100.751     1237     993.4       54    SwPowerCap   |====================            |
+    4151.793     1252     993.0       54    SwPowerCap   |====================            |
+    4202.788     1252     993.0       54    SwPowerCap   |====================            |
+    4253.893     1237     994.2       53    SwPowerCap   |====================            |
+    4304.931     1237     994.2       53    SwPowerCap   |====================            |
+    4355.982     1245     994.1       54    SwPowerCap   |====================            |
+    4407.078     1245     994.1       54    SwPowerCap   |====================            |
+    4458.154     1260     994.4       54    SwPowerCap   |=====================           |
+    4509.181     1260     994.4       54    SwPowerCap   |=====================           |
+    4560.226     1252     994.5       54    SwPowerCap   |====================            |
+    4611.247     1252     994.5       54    SwPowerCap   |====================            |
+    4662.276     1252     994.7       54    SwPowerCap   |====================            |
+    4713.342     1252     994.7       54    SwPowerCap   |====================            |
+    4764.312     1252     994.5       54    SwPowerCap   |====================            |
+    4815.242     1252     994.5       54    SwPowerCap   |====================            |
+    4866.265     1252     995.0       54    SwPowerCap   |====================            |
+    4917.297     1252     995.0       54    SwPowerCap   |====================            |
+    4968.351     1252     994.9       54    SwPowerCap   |====================            |
+    5019.301     1252     994.9       54    SwPowerCap   |====================            |
+    5070.413     1252     995.3       54    SwPowerCap   |====================            |
+Average Runtime: 6106.35 us
+Average Throughput: 1440.48 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5090.483 ms (100 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5056 J (avg 993.3 W over window)
+SM Clock: avg 1369.1 MHz sd 107.0 MHz min 1230 MHz max 1965 MHz
+Power: avg 909.7 W min 208.456 W max 1017.27 W
+Temp: avg 53.7 C min 35 C max 56 C
+Throttle: SwPowerCap
+
+Trace (100 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.241     1965     208.5       35          none   |================================|
+      53.917     1965     220.5       35          none   |================================|
+     104.798     1965     220.5       35          none   |================================|
+     154.870     1357     317.0       44    SwPowerCap   |======================          |
+     205.744     1357     317.0       44    SwPowerCap   |======================          |
+     256.870     1365     400.7       46    SwPowerCap   |======================          |
+     307.940     1365     400.7       46    SwPowerCap   |======================          |
+     359.009     1387     485.3       48    SwPowerCap   |=======================         |
+     410.042     1387     485.3       48    SwPowerCap   |=======================         |
+     461.038     1372     569.7       50    SwPowerCap   |======================          |
+     512.056     1372     569.7       50    SwPowerCap   |======================          |
+     563.081     1305     642.1       51    SwPowerCap   |=====================           |
+     614.087     1230     642.1       51    SwPowerCap   |====================            |
+     665.181     1230     727.6       50    SwPowerCap   |====================            |
+     716.168     1305     801.2       51    SwPowerCap   |=====================           |
+     767.265     1305     801.2       51    SwPowerCap   |=====================           |
+     818.316     1327     873.6       52    SwPowerCap   |======================          |
+     869.387     1327     873.6       52    SwPowerCap   |======================          |
+     920.488     1342     949.1       53    SwPowerCap   |======================          |
+     971.537     1342     949.1       53    SwPowerCap   |======================          |
+    1022.538     1357    1017.3       53    SwPowerCap   |======================          |
+    1073.520     1357    1017.3       53    SwPowerCap   |======================          |
+    1124.573     1342    1000.9       54    SwPowerCap   |======================          |
+    1175.614     1342    1000.9       54    SwPowerCap   |======================          |
+    1226.630     1342     996.6       54    SwPowerCap   |======================          |
+    1277.716     1342     996.6       54    SwPowerCap   |======================          |
+    1328.793     1335     992.6       55    SwPowerCap   |======================          |
+    1379.892     1335     992.6       55    SwPowerCap   |======================          |
+    1431.011     1357     988.4       55    SwPowerCap   |======================          |
+    1482.154     1357     988.4       55    SwPowerCap   |======================          |
+    1533.270     1357     986.6       55    SwPowerCap   |======================          |
+    1584.317     1357     986.6       55    SwPowerCap   |======================          |
+    1635.359     1357     990.9       55    SwPowerCap   |======================          |
+    1686.412     1357     990.9       55    SwPowerCap   |======================          |
+    1737.408     1357     993.6       56    SwPowerCap   |======================          |
+    1788.496     1357     993.6       56    SwPowerCap   |======================          |
+    1839.615     1357     995.5       56    SwPowerCap   |======================          |
+    1889.813     1357     995.5       56    SwPowerCap   |======================          |
+    1939.908     1357     995.0       56    SwPowerCap   |======================          |
+    1990.937     1357     995.0       56    SwPowerCap   |======================          |
+    2041.167     1357     994.3       56    SwPowerCap   |======================          |
+    2092.170     1357     994.3       56    SwPowerCap   |======================          |
+    2143.151     1357     994.9       56    SwPowerCap   |======================          |
+    2194.153     1357     994.9       56    SwPowerCap   |======================          |
+    2245.075     1342     995.5       56    SwPowerCap   |======================          |
+    2296.037     1342     995.5       56    SwPowerCap   |======================          |
+    2346.953     1357     994.7       56    SwPowerCap   |======================          |
+    2397.895     1357     994.7       56    SwPowerCap   |======================          |
+    2448.807     1350     993.6       56    SwPowerCap   |======================          |
+    2499.756     1350     993.6       56    SwPowerCap   |======================          |
+    2550.729     1357     993.4       56    SwPowerCap   |======================          |
+    2601.658     1357     993.4       56    SwPowerCap   |======================          |
+    2652.703     1357     993.2       56    SwPowerCap   |======================          |
+    2703.754     1357     993.2       56    SwPowerCap   |======================          |
+    2754.729     1357     993.2       56    SwPowerCap   |======================          |
+    2805.692     1357     993.2       56    SwPowerCap   |======================          |
+    2856.758     1357     992.5       56    SwPowerCap   |======================          |
+    2907.785     1357     992.5       56    SwPowerCap   |======================          |
+    2958.728     1357     992.3       56    SwPowerCap   |======================          |
+    3009.622     1357     992.3       56    SwPowerCap   |======================          |
+    3060.606     1357     992.0       56    SwPowerCap   |======================          |
+    3111.554     1357     992.0       56    SwPowerCap   |======================          |
+    3162.447     1357     991.9       56    SwPowerCap   |======================          |
+    3213.298     1357     991.9       56    SwPowerCap   |======================          |
+    3264.224     1357     991.9       56    SwPowerCap   |======================          |
+    3315.020     1357     991.9       56    SwPowerCap   |======================          |
+    3365.983     1357     991.5       56    SwPowerCap   |======================          |
+    3416.715     1357     992.2       56    SwPowerCap   |======================          |
+    3467.832     1357     992.2       56    SwPowerCap   |======================          |
+    3518.614     1357     992.1       55    SwPowerCap   |======================          |
+    3568.802     1357     992.1       55    SwPowerCap   |======================          |
+    3619.576     1357     992.3       55    SwPowerCap   |======================          |
+    3669.748     1357     992.3       55    SwPowerCap   |======================          |
+    3720.408     1357     992.7       55    SwPowerCap   |======================          |
+    3770.626     1357     992.7       55    SwPowerCap   |======================          |
+    3821.406     1357     993.2       55    SwPowerCap   |======================          |
+    3871.622     1357     993.2       55    SwPowerCap   |======================          |
+    3922.456     1357     993.3       55    SwPowerCap   |======================          |
+    3972.668     1357     993.3       55    SwPowerCap   |======================          |
+    4023.510     1357     993.6       55    SwPowerCap   |======================          |
+    4074.633     1357     993.6       55    SwPowerCap   |======================          |
+    4125.495     1357     993.8       55    SwPowerCap   |======================          |
+    4175.592     1357     993.8       55    SwPowerCap   |======================          |
+    4226.464     1357     994.1       55    SwPowerCap   |======================          |
+    4277.555     1357     994.1       55    SwPowerCap   |======================          |
+    4328.402     1357     994.5       55    SwPowerCap   |======================          |
+    4379.518     1357     994.5       55    SwPowerCap   |======================          |
+    4430.391     1357     994.4       55    SwPowerCap   |======================          |
+    4481.462     1357     994.4       55    SwPowerCap   |======================          |
+    4532.348     1357     994.5       55    SwPowerCap   |======================          |
+    4582.456     1357     994.5       55    SwPowerCap   |======================          |
+    4633.280     1357     994.3       55    SwPowerCap   |======================          |
+    4683.502     1357     994.3       55    SwPowerCap   |======================          |
+    4734.365     1357     994.2       55    SwPowerCap   |======================          |
+    4784.431     1357     994.2       55    SwPowerCap   |======================          |
+    4835.240     1320     993.3       55    SwPowerCap   |=====================           |
+    4886.292     1320     993.3       55    SwPowerCap   |=====================           |
+    4937.055     1357     992.4       55    SwPowerCap   |======================          |
+    4988.108     1357     992.4       55    SwPowerCap   |======================          |
+    5039.232     1357     992.7       56    SwPowerCap   |======================          |
+Average Runtime: 6071.2 us
+Average Throughput: 1448.82 TFLOP/s
+
+Shape: 16384 * 16384 * 16384
+Allocated device memory
+Initialized device memory
+Window: 5133.654 ms (101 samples @ 50.000 ms)
+Pstate: P0
+Power Limit: 1000 W
+Energy Draw: 5124 J (avg 998.3 W over window)
+SM Clock: avg 1289.9 MHz sd 120.8 MHz min 1207 MHz max 1965 MHz
+Power: avg 914.9 W min 208.477 W max 1027.07 W
+Temp: avg 49.9 C min 34 C max 52 C
+Throttle: SwPowerCap
+
+Trace (101 samples):
+        t_ms   SM MHz   Power W   Temp C        Events   SM clock (0 - 1965 MHz)
+       0.214     1965     208.5       34          none   |================================|
+      58.347     1965     255.7       34          none   |================================|
+     109.232     1965     255.7       34          none   |================================|
+     159.425     1237     349.8       44    SwPowerCap   |====================            |
+     210.253     1237     349.8       44    SwPowerCap   |====================            |
+     261.325     1357     431.6       46    SwPowerCap   |======================          |
+     312.122     1357     431.6       46    SwPowerCap   |======================          |
+     362.242     1365     516.4       47    SwPowerCap   |======================          |
+     413.053     1365     516.4       47    SwPowerCap   |======================          |
+     463.146     1342     600.8       48    SwPowerCap   |======================          |
+     513.908     1342     600.8       48    SwPowerCap   |======================          |
+     564.240     1207     678.7       49    SwPowerCap   |====================            |
+     615.069     1207     678.7       49    SwPowerCap   |====================            |
+     665.435     1237     755.4       49    SwPowerCap   |====================            |
+     716.290     1237     755.4       49    SwPowerCap   |====================            |
+     766.649     1252     821.8       49    SwPowerCap   |====================            |
+     817.589     1252     821.8       49    SwPowerCap   |====================            |
+     867.949     1260     907.0       49    SwPowerCap   |=====================           |
+     918.901     1260     907.0       49    SwPowerCap   |=====================           |
+     970.014     1267     979.1       49    SwPowerCap   |=====================           |
+    1020.851     1267     979.1       49    SwPowerCap   |=====================           |
+    1071.044     1282    1027.1       50    SwPowerCap   |=====================           |
+    1121.976     1282    1027.1       50    SwPowerCap   |=====================           |
+    1172.202     1282    1007.8       50    SwPowerCap   |=====================           |
+    1223.111     1282    1007.8       50    SwPowerCap   |=====================           |
+    1273.299     1260    1006.0       50    SwPowerCap   |=====================           |
+    1324.254     1260    1006.0       50    SwPowerCap   |=====================           |
+    1375.274     1260     999.4       50    SwPowerCap   |=====================           |
+    1426.164     1260     999.4       50    SwPowerCap   |=====================           |
+    1476.326     1260     993.6       50    SwPowerCap   |=====================           |
+    1527.192     1260     993.6       50    SwPowerCap   |=====================           |
+    1577.265     1260     988.9       50    SwPowerCap   |=====================           |
+    1628.182     1260     988.9       50    SwPowerCap   |=====================           |
+    1679.178     1260     992.0       50    SwPowerCap   |=====================           |
+    1730.102     1260     992.0       50    SwPowerCap   |=====================           |
+    1781.028     1260     993.3       50    SwPowerCap   |=====================           |
+    1831.971     1260     993.3       50    SwPowerCap   |=====================           |
+    1882.835     1267     994.8       50    SwPowerCap   |=====================           |
+    1933.906     1267     994.8       50    SwPowerCap   |=====================           |
+    1984.726     1260     994.9       50    SwPowerCap   |=====================           |
+    2035.716     1260     994.9       50    SwPowerCap   |=====================           |
+    2086.543     1267     993.4       51    SwPowerCap   |=====================           |
+    2137.494     1267     993.4       51    SwPowerCap   |=====================           |
+    2188.460     1267     992.4       50    SwPowerCap   |=====================           |
+    2239.432     1267     992.4       50    SwPowerCap   |=====================           |
+    2290.519     1260     991.5       50    SwPowerCap   |=====================           |
+    2341.519     1260     991.5       50    SwPowerCap   |=====================           |
+    2392.523     1275     991.4       51    SwPowerCap   |=====================           |
+    2443.453     1275     991.4       51    SwPowerCap   |=====================           |
+    2494.518     1275     992.6       51    SwPowerCap   |=====================           |
+    2545.443     1275     992.6       51    SwPowerCap   |=====================           |
+    2596.495     1267     993.0       51    SwPowerCap   |=====================           |
+    2647.396     1260     993.0       51    SwPowerCap   |=====================           |
+    2698.392     1260     994.4       51    SwPowerCap   |=====================           |
+    2749.363     1260     994.5       51    SwPowerCap   |=====================           |
+    2800.441     1260     994.5       51    SwPowerCap   |=====================           |
+    2851.498     1260     994.3       51    SwPowerCap   |=====================           |
+    2902.429     1260     994.3       51    SwPowerCap   |=====================           |
+    2953.424     1260     993.7       51    SwPowerCap   |=====================           |
+    3003.533     1260     993.7       51    SwPowerCap   |=====================           |
+    3054.469     1260     993.7       51    SwPowerCap   |=====================           |
+    3105.321     1260     993.7       51    SwPowerCap   |=====================           |
+    3156.268     1297     995.0       51    SwPowerCap   |=====================           |
+    3207.252     1297     995.0       51    SwPowerCap   |=====================           |
+    3258.163     1282     995.3       51    SwPowerCap   |=====================           |
+    3309.097     1282     995.3       51    SwPowerCap   |=====================           |
+    3359.970     1260     995.4       51    SwPowerCap   |=====================           |
+    3410.989     1260     995.4       51    SwPowerCap   |=====================           |
+    3461.943     1260     994.5       51    SwPowerCap   |=====================           |
+    3512.988     1260     994.5       51    SwPowerCap   |=====================           |
+    3564.109     1260     993.6       51    SwPowerCap   |=====================           |
+    3615.022     1260     993.6       51    SwPowerCap   |=====================           |
+    3666.118     1282     992.0       51    SwPowerCap   |=====================           |
+    3716.996     1282     992.0       51    SwPowerCap   |=====================           |
+    3768.073     1275     993.3       51    SwPowerCap   |=====================           |
+    3818.940     1275     993.3       51    SwPowerCap   |=====================           |
+    3869.022     1267     994.0       51    SwPowerCap   |=====================           |
+    3919.993     1267     994.0       51    SwPowerCap   |=====================           |
+    3971.091     1267     993.8       51    SwPowerCap   |=====================           |
+    4021.389     1267     993.8       51    SwPowerCap   |=====================           |
+    4071.511     1260     993.7       52    SwPowerCap   |=====================           |
+    4122.238     1260     993.7       52    SwPowerCap   |=====================           |
+    4173.351     1260     992.7       52    SwPowerCap   |=====================           |
+    4224.202     1260     992.7       52    SwPowerCap   |=====================           |
+    4274.375     1260     992.5       52    SwPowerCap   |=====================           |
+    4325.247     1260     992.5       52    SwPowerCap   |=====================           |
+    4375.395     1260     991.8       52    SwPowerCap   |=====================           |
+    4426.285     1260     991.8       52    SwPowerCap   |=====================           |
+    4476.521     1297     993.5       52    SwPowerCap   |=====================           |
+    4527.365     1297     993.5       52    SwPowerCap   |=====================           |
+    4577.592     1260     994.4       52    SwPowerCap   |=====================           |
+    4628.500     1260     994.4       52    SwPowerCap   |=====================           |
+    4678.661     1260     994.4       52    SwPowerCap   |=====================           |
+    4729.553     1260     994.4       52    SwPowerCap   |=====================           |
+    4779.684     1267     993.1       52    SwPowerCap   |=====================           |
+    4830.499     1267     993.1       52    SwPowerCap   |=====================           |
+    4880.619     1267     993.3       52    SwPowerCap   |=====================           |
+    4931.344     1267     993.3       52    SwPowerCap   |=====================           |
+    4982.473     1267     992.8       52    SwPowerCap   |=====================           |
+    5032.557     1267     992.8       52    SwPowerCap   |=====================           |
+    5082.652     1260     992.5       52    SwPowerCap   |=====================           |
+Average Runtime: 6156.31 us
+Average Throughput: 1428.79 TFLOP/s

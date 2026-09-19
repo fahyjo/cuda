@@ -212,11 +212,11 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
 __host__
 int main() {
-  // benchmark<12000, 8000>(1024, 1024, 1024);
-  // benchmark<12000, 8000>(2048, 2048, 2048);
-  // benchmark<12000, 8000>(4096, 4096, 4096);
+  benchmark<12000, 8000>(1024, 1024, 1024);
+  benchmark<12000, 8000>(2048, 2048, 2048);
+  benchmark<12000, 8000>(4096, 4096, 4096);
   benchmark<3000, 2000>(8192, 8192, 8192);
-  // benchmark<500, 333>(16384, 16384, 16384);
+  benchmark<500, 333>(16384, 16384, 16384);
 }
 
 #else
@@ -224,8 +224,8 @@ int main() {
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
 
-template<size_t WARMUP_ITERS, size_t BENCHMARK_ITERS>
-__host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_t M, uint32_t N, uint32_t K, cudaStream_t stream) {
+__host__
+void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_t M, uint32_t N, uint32_t K, cudaStream_t stream) {
   // init CublasLtGemm
   CublasLtGemm gemm;
   gemm.init(M, N, K);
@@ -241,10 +241,10 @@ __host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_
 
 __host__
 void test_entrypoint(const at::Tensor& A, const at::Tensor& B, at::Tensor& D, uint32_t M, uint32_t N, uint32_t K) {
-  test<3000, 2000>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                   reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                   reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                   M, N, K, at::cuda::getCurrentCUDAStream());
+  test(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
+       reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
+       reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
+       M, N, K, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
