@@ -82,7 +82,7 @@ struct config {
   static constexpr uint32_t GAMMA_PIPE_MBARS = GAMMA_PIPE_DEPTH * 1;
   static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = RESIDUAL_PIPE_MBAR_OFFSET + (RESIDUAL_PIPE_MBARS * 8);
 
-  static constexpr uint32_t GAMMA_PIPE_BUFFER_SIZE = BN * sizeof(float);
+  static constexpr uint32_t GAMMA_PIPE_BUFFER_SIZE = BN * sizeof(__nv_bfloat16);
 
   // task id -> tile coordinate mapping
   static constexpr uint32_t TASK_SIZE = 2 * BM * 2 * BN;
@@ -109,7 +109,7 @@ struct globals {
   const uint32_t d_model;
   const uint32_t K;
 
-  float const* gamma_ptr;
+  __nv_bfloat16 const* gamma_ptr;
   float* ss_ptr;
 };
 
@@ -658,10 +658,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
                     :: "r"(load_mbar_addr), "n"(CONFIG::GAMMA_PIPE_BUFFER_SIZE) : "memory");
 
         // issue load
-        const uint32_t buf_addr = gamma_pipe_addr;
-        const uint64_t gamma_addr = gamma_base_addr + (offset_n  * sizeof(float));
+        const uint64_t gamma_addr = gamma_base_addr + (offset_n * sizeof(__nv_bfloat16));
         asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];\n"
-                    :: "r"(buf_addr), "l"(gamma_addr), "n"(CONFIG::GAMMA_PIPE_BUFFER_SIZE), "r"(load_mbar_addr) : "memory");
+                    :: "r"(gamma_pipe_addr), "l"(gamma_addr), "n"(CONFIG::GAMMA_PIPE_BUFFER_SIZE), "r"(load_mbar_addr) : "memory");
       }
 
       // tile-local, row-wise, squared-sum
@@ -681,14 +680,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
       #pragma unroll
       for (int iter_stage = 0; iter_stage < CONFIG::STORE_STAGES; iter_stage++) {
         // load gamma (smem -> rmem)
-        float gamma[CONFIG::STORE_TMA_K];
-        const uint32_t gamma_stage_offset = iter_stage * CONFIG::STORE_TMA_K * sizeof(float);
+        uint32_t gamma[CONFIG::STORE_TMA_K >> 1];
+        const uint32_t gamma_stage_offset = iter_stage * CONFIG::STORE_TMA_K * sizeof(__nv_bfloat16);
         #pragma unroll
-        for (int i = 0; i < CONFIG::STORE_TMA_K >> 2; i++) {
-          const uint32_t buf_addr = gamma_pipe_addr + gamma_stage_offset + (i * 4 * sizeof(float));
+        for (int i = 0; i < CONFIG::STORE_TMA_K >> 3; i++) {
+          const uint32_t buf_addr = gamma_pipe_addr + gamma_stage_offset + (i * 4 * sizeof(uint32_t));
           const uint32_t idx = i * 4;
           asm volatile("ld.shared::cta.v4.b32 {%0, %1, %2, %3}, [%4];\n"
-                      : "=f"(gamma[idx]),   "=f"(gamma[idx+1]), "=f"(gamma[idx+2]), "=f"(gamma[idx+3])
+                      : "=r"(gamma[idx]),   "=r"(gamma[idx+1]), "=r"(gamma[idx+2]), "=r"(gamma[idx+3])
                       : "r"(buf_addr));
         }
 
@@ -766,8 +765,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
         // apply gamma
         #pragma unroll
-        for (int i = 0; i < CONFIG::STORE_TMA_K; i += 2) {
-          mul2(down[i], down[i+1], down[i], down[i+1], gamma[i], gamma[i+1]);
+        for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
+          const float hi = __uint_as_float(gamma[i] & 0xFFFF0000u);
+          const float lo = __uint_as_float(gamma[i] << 16);
+          mul2(down[i*2], down[i*2+1], down[i*2], down[i*2+1], lo, hi);
         }
 
         // f32 -> bf16
@@ -879,7 +880,7 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t K) {
   const size_t size_z = size_t(T) * d_model;
   const size_t size_gamma = size_t(d_model);
   const size_t size_ss = (size_t(T) * d_model) / CONFIG::BN;
-  const size_t cache_footprint = ((size_x + size_w + size_r + size_z) * sizeof(__nv_bfloat16)) + ((size_gamma + size_ss) * sizeof(float));
+  const size_t cache_footprint = ((size_x + size_w + size_r + size_z + size_gamma) * sizeof(__nv_bfloat16)) + (size_ss * sizeof(float));
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
@@ -888,7 +889,7 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t K) {
   std::vector<__nv_bfloat16*> w_ptrs(buf_count);
   std::vector<__nv_bfloat16*> r_ptrs(buf_count);
   std::vector<__nv_bfloat16*> z_ptrs(buf_count);
-  std::vector<float*> gamma_ptrs(buf_count);
+  std::vector<__nv_bfloat16*> gamma_ptrs(buf_count);
   std::vector<float*> ss_ptrs(buf_count);
 
   for (size_t i = 0; i < buf_count; i++) {
@@ -896,7 +897,7 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t K) {
     CHECK_CUDA(cudaMalloc(&w_ptrs[i], size_w * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&r_ptrs[i], size_r * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
-    CHECK_CUDA(cudaMalloc(&gamma_ptrs[i], size_gamma * sizeof(float)));
+    CHECK_CUDA(cudaMalloc(&gamma_ptrs[i], size_gamma * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&ss_ptrs[i], size_ss * sizeof(float)));
   }
   std::cout << "Allocated device memory" << std::endl;
@@ -908,7 +909,7 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t K) {
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, seed + i * 100 + 1, -1.0f, 1.0f);
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(r_ptrs[i], size_r, seed + i * 100 + 2, -1.0f, 1.0f);
     util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
-    util::fill<float, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, seed + i * 100 + 3, 0.02f, 0.08f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, seed + i * 100 + 3, 0.02f, 0.08f);
     util::fill<float, util::FillMode::CONSTANT>(ss_ptrs[i], size_ss, 0.0f);
   }
   CHECK_CUDA(cudaDeviceSynchronize());
@@ -1030,13 +1031,9 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t K) {
 __host__
 int main() {
   // config<LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE>
-
-  // square shapes
   // benchmark<config<4, 2, 0, 0>, 12000, 8000>(4096, 4096, 4096);
   // benchmark<config<4, 2, 1, 4>, 3000, 2000>(8192, 8192, 8192);
   // benchmark<config<4, 2, 1, 8>, 500, 333>(16384, 16384, 16384);
-
-  // transformer shapes
   // benchmark<config<4, 2, 0, 0>, 10000, 5000>(8192, 4096, 4096);
   benchmark<config<4, 2, 1, 4>, 3000, 2000>(8192, 4096, 16384);
 }
@@ -1048,7 +1045,7 @@ int main() {
 
 template<typename CONFIG>
 __host__ void test(__nv_bfloat16* X, __nv_bfloat16* W, __nv_bfloat16* R, __nv_bfloat16* Z,
-                   float* gamma_ptr, float* ss_ptr, uint32_t T, uint32_t d_model, uint32_t K, cudaStream_t stream) {
+                   __nv_bfloat16* gamma_ptr, float* ss_ptr, uint32_t T, uint32_t d_model, uint32_t K, cudaStream_t stream) {
   // prepare kernel inputs
   CUtensorMap x_tmap;
   init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, K);
@@ -1084,12 +1081,12 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* W, __nv_bfloat16* R, __nv_bf
 
 __host__
 void test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Tensor& R, at::Tensor& Z,
-                     at::Tensor& gamma_ptr, at::Tensor& ss_ptr, uint32_t T, uint32_t d_model, uint32_t K) {
-  test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
+                     const at::Tensor& gamma_ptr, at::Tensor& ss_ptr, uint32_t T, uint32_t d_model, uint32_t K) {
+  test<config<4, 2, 0, 0>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(W.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(R.data_ptr<at::BFloat16>()),
                            reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
-                           gamma_ptr.data_ptr<float>(),
+                           reinterpret_cast<__nv_bfloat16*>(gamma_ptr.data_ptr<at::BFloat16>()),
                            ss_ptr.data_ptr<float>(),
                            T, d_model, K,
                            at::cuda::getCurrentCUDAStream()); 
