@@ -691,17 +691,17 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       : "r"(buf_addr));
         }
 
-        // load down (tmem -> rmem)
-        float down[CONFIG::STORE_TMA_K];
+        // load mma (tmem -> rmem)
+        float mma[CONFIG::STORE_TMA_K];
         asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
-                    : "=f"(down[0]),   "=f"(down[1]),   "=f"(down[2]),   "=f"(down[3]),
-                      "=f"(down[4]),   "=f"(down[5]),   "=f"(down[6]),   "=f"(down[7]),
-                      "=f"(down[8]),   "=f"(down[9]),   "=f"(down[10]),  "=f"(down[11]),
-                      "=f"(down[12]),  "=f"(down[13]),  "=f"(down[14]),  "=f"(down[15]),
-                      "=f"(down[16]),  "=f"(down[17]),  "=f"(down[18]),  "=f"(down[19]),
-                      "=f"(down[20]),  "=f"(down[21]),  "=f"(down[22]),  "=f"(down[23]),
-                      "=f"(down[24]),  "=f"(down[25]),  "=f"(down[26]),  "=f"(down[27]),
-                      "=f"(down[28]),  "=f"(down[29]),  "=f"(down[30]),  "=f"(down[31])
+                    : "=f"(mma[0]),   "=f"(mma[1]),   "=f"(mma[2]),   "=f"(mma[3]),
+                      "=f"(mma[4]),   "=f"(mma[5]),   "=f"(mma[6]),   "=f"(mma[7]),
+                      "=f"(mma[8]),   "=f"(mma[9]),   "=f"(mma[10]),  "=f"(mma[11]),
+                      "=f"(mma[12]),  "=f"(mma[13]),  "=f"(mma[14]),  "=f"(mma[15]),
+                      "=f"(mma[16]),  "=f"(mma[17]),  "=f"(mma[18]),  "=f"(mma[19]),
+                      "=f"(mma[20]),  "=f"(mma[21]),  "=f"(mma[22]),  "=f"(mma[23]),
+                      "=f"(mma[24]),  "=f"(mma[25]),  "=f"(mma[26]),  "=f"(mma[27]),
+                      "=f"(mma[28]),  "=f"(mma[29]),  "=f"(mma[30]),  "=f"(mma[31])
                     : "r"(compute_pipe_addr + (iter_stage * 32)));
 
         if (iter_stage == CONFIG::STORE_STAGES - 1) {
@@ -747,17 +747,17 @@ __global__ void kernel(const __grid_constant__ globals g) {
         for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
           const float hi = __uint_as_float(r[i] & 0xFFFF0000u);
           const float lo = __uint_as_float(r[i] << 16);
-          add2(down[i*2], down[i*2+1], down[i*2], down[i*2+1], lo, hi);
+          add2(mma[i*2], mma[i*2+1], mma[i*2], mma[i*2+1], lo, hi);
         }
 
         // compute squared-sum
         float ss0, ss1, ss2, ss3;
-        mul2(ss0, ss1, down[0], down[1], down[0], down[1]);
-        mul2(ss2, ss3, down[2], down[3], down[2], down[3]);
+        mul2(ss0, ss1, mma[0], mma[1], mma[0], mma[1]);
+        mul2(ss2, ss3, mma[2], mma[3], mma[2], mma[3]);
         #pragma unroll
         for (int i = 4; i < CONFIG::STORE_TMA_K; i += 4) {
-          fma2(ss0, ss1, down[i], down[i+1], down[i], down[i+1], ss0, ss1);
-          fma2(ss2, ss3, down[i+2], down[i+3], down[i+2], down[i+3], ss2, ss3);
+          fma2(ss0, ss1, mma[i], mma[i+1], mma[i], mma[i+1], ss0, ss1);
+          fma2(ss2, ss3, mma[i+2], mma[i+3], mma[i+2], mma[i+3], ss2, ss3);
         }
         add2(ss0, ss1, ss0, ss1, ss2, ss3);
         ss += ss0;
@@ -768,15 +768,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
         for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
           const float hi = __uint_as_float(gamma[i] & 0xFFFF0000u);
           const float lo = __uint_as_float(gamma[i] << 16);
-          mul2(down[i*2], down[i*2+1], down[i*2], down[i*2+1], lo, hi);
+          mul2(mma[i*2], mma[i*2+1], mma[i*2], mma[i*2+1], lo, hi);
         }
 
         // f32 -> bf16
-        uint32_t down_bf16[CONFIG::STORE_TMA_K >> 1];
+        uint32_t mma_bf16[CONFIG::STORE_TMA_K >> 1];
         #pragma unroll
         for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
-          nv_bfloat162 packed = __float22bfloat162_rn({down[i*2], down[i*2+1]});
-          down_bf16[i] = *reinterpret_cast<uint32_t*>(&packed);
+          nv_bfloat162 packed = __float22bfloat162_rn({mma[i*2], mma[i*2+1]});
+          mma_bf16[i] = *reinterpret_cast<uint32_t*>(&packed);
         }
 
         // rmem -> smem
@@ -788,7 +788,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t swizzle_addr = swizzle_base_addr + swizzle_offset;
           const uint32_t idx = i * 4;
           asm volatile("st.shared::cta.v4.b32 [%0], {%1, %2, %3, %4};\n"
-                      :: "r"(swizzle_addr), "r"(down_bf16[idx]), "r"(down_bf16[idx+1]), "r"(down_bf16[idx+2]), "r"(down_bf16[idx+3]) : "memory");
+                      :: "r"(swizzle_addr), "r"(mma_bf16[idx]), "r"(mma_bf16[idx+1]), "r"(mma_bf16[idx+2]), "r"(mma_bf16[idx+3]) : "memory");
         }
 
         // guarantee all st.shared operations are visible to async proxy
