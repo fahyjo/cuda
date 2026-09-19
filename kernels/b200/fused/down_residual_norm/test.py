@@ -17,11 +17,11 @@ def test(T: int, d_model: int, K: int, mode: str):
     X = torch.randn(T, K, generator=torch.Generator(device="cuda").manual_seed(seed), dtype=torch.bfloat16, device="cuda")
     W = torch.randn(K, d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 1), dtype=torch.bfloat16, device="cuda")
     R = torch.randn(T, d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 2), dtype=torch.bfloat16, device="cuda")
-    gamma = ((torch.rand(d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 3), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).float()
+    gamma = ((torch.rand(d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 3), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).bfloat16()
 
     # compute reference / actual
     XW = (X.float() @ W.float()) + R.float()
-    Z_reference = (XW * gamma).bfloat16()
+    Z_reference = (XW * gamma.float()).bfloat16()
     Z_actual = torch.full((T, d_model), float("nan"), dtype=torch.bfloat16, device="cuda")
     ss_reference = (XW**2).reshape(T // 128, 128, d_model // 256, 256).sum(-1).permute(0, 2, 1).reshape(-1)
     ss_actual = torch.full((T * d_model // 256,), float("nan"), dtype=torch.float32, device="cuda")
