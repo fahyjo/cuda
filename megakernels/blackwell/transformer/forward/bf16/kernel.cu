@@ -423,7 +423,7 @@ void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor
     reinterpret_cast<__nv_bfloat16*>(R.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(Z2.data_ptr<at::BFloat16>()),
     T, d_model, d_mlp,
-    gamma_ptr.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(gamma_ptr.data_ptr<at::BFloat16>()),
     ss_ptr.data_ptr<float>()
   };
 

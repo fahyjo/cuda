@@ -79,7 +79,7 @@ struct config {
   static constexpr uint32_t GAMMA_PIPE_MBARS = GAMMA_PIPE_DEPTH * 1;
   static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = RESIDUAL_PIPE_MBAR_OFFSET + (RESIDUAL_PIPE_MBARS * 8);
 
-  static constexpr uint32_t GAMMA_PIPE_BUFFER_SIZE = BN * sizeof(float);
+  static constexpr uint32_t GAMMA_PIPE_BUFFER_SIZE = BN * sizeof(__nv_bfloat16);
 
   // task id -> tile coordinate mapping
   static constexpr uint32_t TASK_SIZE = 2 * BM * 2 * BN;
@@ -101,7 +101,7 @@ struct globals {
   const uint32_t d_model;
   const uint32_t d_mlp;
 
-  float const* gamma_ptr;
+  __nv_bfloat16 const* gamma_ptr;
   float* ss_ptr;
 };
 
@@ -477,10 +477,9 @@ void store_warpgroup(const globals &g,
                   :: "r"(load_mbar_addr), "n"(CONFIG::GAMMA_PIPE_BUFFER_SIZE) : "memory");
 
       // issue load
-      const uint32_t buf_addr = gamma_pipe_addr;
-      const uint64_t gamma_addr = gamma_base_addr + (offset_n  * sizeof(float));
+      const uint64_t gamma_addr = gamma_base_addr + (offset_n * sizeof(__nv_bfloat16));
       asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];\n"
-                  :: "r"(buf_addr), "l"(gamma_addr), "n"(CONFIG::GAMMA_PIPE_BUFFER_SIZE), "r"(load_mbar_addr) : "memory");
+                  :: "r"(gamma_pipe_addr), "l"(gamma_addr), "n"(CONFIG::GAMMA_PIPE_BUFFER_SIZE), "r"(load_mbar_addr) : "memory");
     }
 
     // tile-local, row-wise, squared-sum
@@ -500,14 +499,14 @@ void store_warpgroup(const globals &g,
     #pragma unroll
     for (int iter_stage = 0; iter_stage < CONFIG::STORE_STAGES; iter_stage++) {
       // load gamma (smem -> rmem)
-      float gamma[CONFIG::STORE_TMA_K];
-      const uint32_t gamma_stage_offset = iter_stage * CONFIG::STORE_TMA_K * sizeof(float);
+      uint32_t gamma[CONFIG::STORE_TMA_K >> 1];
+      const uint32_t gamma_stage_offset = iter_stage * CONFIG::STORE_TMA_K * sizeof(__nv_bfloat16);
       #pragma unroll
-      for (int i = 0; i < CONFIG::STORE_TMA_K >> 2; i++) {
-        const uint32_t buf_addr = gamma_pipe_addr + gamma_stage_offset + (i * 4 * sizeof(float));
+      for (int i = 0; i < CONFIG::STORE_TMA_K >> 3; i++) {
+        const uint32_t buf_addr = gamma_pipe_addr + gamma_stage_offset + (i * 4 * sizeof(uint32_t));
         const uint32_t idx = i * 4;
         asm volatile("ld.shared::cta.v4.b32 {%0, %1, %2, %3}, [%4];\n"
-                    : "=f"(gamma[idx]),   "=f"(gamma[idx+1]), "=f"(gamma[idx+2]), "=f"(gamma[idx+3])
+                    : "=r"(gamma[idx]),   "=r"(gamma[idx+1]), "=r"(gamma[idx+2]), "=r"(gamma[idx+3])
                     : "r"(buf_addr));
       }
 
@@ -585,8 +584,10 @@ void store_warpgroup(const globals &g,
 
       // apply gamma
       #pragma unroll
-      for (int i = 0; i < CONFIG::STORE_TMA_K; i += 2) {
-        mul2(down[i], down[i+1], down[i], down[i+1], gamma[i], gamma[i+1]);
+      for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
+        const float hi = __uint_as_float(gamma[i] & 0xFFFF0000u);
+        const float lo = __uint_as_float(gamma[i] << 16);
+        mul2(down[i*2], down[i*2+1], down[i*2], down[i*2+1], lo, hi);
       }
 
       // f32 -> bf16
@@ -648,7 +649,7 @@ struct benchmark {
   std::vector<__nv_bfloat16*> wd_ptrs;
   std::vector<__nv_bfloat16*> r_ptrs;
   std::vector<__nv_bfloat16*> z_ptrs;
-  std::vector<float*> gamma_ptrs;
+  std::vector<__nv_bfloat16*> gamma_ptrs;
   std::vector<float*> ss_ptrs;
 
   std::vector<CUtensorMap> x_tmaps;
@@ -665,7 +666,7 @@ struct benchmark {
     size_gamma = size_t(d_model);
     size_ss = (size_t(T) * d_model) / CONFIG::BN;
 
-    return ((size_x + size_wd + size_r + size_z) * sizeof(__nv_bfloat16)) + ((size_gamma + size_ss) * sizeof(float));
+    return ((size_x + size_wd + size_r + size_z + size_gamma) * sizeof(__nv_bfloat16)) + (size_ss * sizeof(float));
   }
 
   __host__
@@ -681,7 +682,7 @@ struct benchmark {
       CHECK_CUDA(cudaMalloc(&wd_ptrs[i], size_wd * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&r_ptrs[i], size_r * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
-      CHECK_CUDA(cudaMalloc(&gamma_ptrs[i], size_gamma * sizeof(float)));
+      CHECK_CUDA(cudaMalloc(&gamma_ptrs[i], size_gamma * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&ss_ptrs[i], size_ss * sizeof(float)));
     }
   }
@@ -692,7 +693,7 @@ struct benchmark {
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wd_ptrs[i], size_wd, SEED + i * 100 + 1, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(r_ptrs[i], size_r, SEED + i * 100 + 2, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
-      util::fill<float, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, SEED + i * 100 + 3, 0.02f, 0.08f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, SEED + i * 100 + 3, 0.02f, 0.08f);
       util::fill<float, util::FillMode::CONSTANT>(ss_ptrs[i], size_ss, 0.0f);
     }
   }
@@ -747,7 +748,7 @@ struct test_params {
   uint32_t d_model;
   uint32_t d_mlp;
 
-  float const* gamma_ptr;
+  __nv_bfloat16 const* gamma_ptr;
   float* ss_ptr;
 };
 

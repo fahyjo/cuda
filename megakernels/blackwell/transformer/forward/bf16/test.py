@@ -15,7 +15,7 @@ def test(T: int, d_model: int, d_mlp: int):
     WU = torch.randn(d_model, d_mlp, generator=torch.Generator(device="cuda").manual_seed(seed + 2), dtype=torch.bfloat16, device="cuda")
     rms = ((torch.rand(T, generator=torch.Generator(device="cuda").manual_seed(seed + 3), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).float()
     WD = torch.randn(d_mlp, d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 4), dtype=torch.bfloat16, device="cuda")
-    gamma = ((torch.rand(d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 5), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).float()
+    gamma = ((torch.rand(d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 5), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).bfloat16()
     Z1_actual = torch.full((T, d_mlp), float("nan"), dtype=torch.bfloat16, device="cuda")
     Z2_actual = torch.full((T, d_model), float("nan"), dtype=torch.bfloat16, device="cuda")
     ss_actual = torch.full((T * d_model // 256,), float("nan"), dtype=torch.float32, device="cuda")
@@ -31,7 +31,7 @@ def test(T: int, d_model: int, d_mlp: int):
     # Z2 = ((Z1 @ WD) + X) * gamma
     # ss = sum(((Z1 @ WD) + X)) ^ 2
     XD = (Z1.float() @ WD.float()) + X_f
-    Z2 = (XD * gamma).bfloat16()
+    Z2 = (XD * gamma.float()).bfloat16()
     ss_reference = (XD**2).reshape(T // 128, 128, d_model // 256, 256).sum(-1).permute(0, 2, 1).reshape(-1)
 
     # compute actual
