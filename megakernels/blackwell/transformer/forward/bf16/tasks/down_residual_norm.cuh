@@ -98,8 +98,8 @@ struct globals {
   const CUtensorMap z_tmap;
 
   const uint32_t T;
-  const uint32_t D;
-  const uint32_t I;
+  const uint32_t d_model;
+  const uint32_t d_mlp;
 
   float const* gamma_ptr;
   float* ss_ptr;
@@ -112,10 +112,10 @@ void load_warp(const globals &g, uint32_t* gate_out_ptr,
                const uint32_t cluster_id, const uint32_t cta_rank,
                uint32_t &bitfield, uint32_t &buf_idx) {
   const uint32_t grid_m = g.T / CONFIG::BM;
-  const uint32_t grid_n = g.D / CONFIG::BN;
-  const uint32_t grid_k = g.I / CONFIG::BK;
+  const uint32_t grid_n = g.d_model / CONFIG::BN;
+  const uint32_t grid_k = g.d_mlp / CONFIG::BK;
 
-  const uint32_t problem_size = g.T * g.D;
+  const uint32_t problem_size = g.T * g.d_model;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
@@ -136,7 +136,7 @@ void load_warp(const globals &g, uint32_t* gate_out_ptr,
 
     // block until input is ready
     const uint64_t gate_out_addr = gate_out_base_addr + (((task_m * 2) + cta_rank) * sizeof(uint32_t));
-    const uint32_t target = (g.I / GATE_TASK_N) * 2;
+    const uint32_t target = (g.d_mlp / GATE_TASK_N) * 2;
     uint32_t count;
     do {
       asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(count) : "l"(gate_out_addr) : "memory"); 
@@ -184,9 +184,9 @@ void compute_warp(const globals &g,
                   const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
                   const uint32_t cluster_id, const uint32_t cta_rank,
                   uint32_t &bitfield, uint32_t &buf_idx) {
-  const uint32_t grid_k = g.I / CONFIG::BK;
+  const uint32_t grid_k = g.d_mlp / CONFIG::BK;
 
-  const uint32_t problem_size = g.T * g.D;
+  const uint32_t problem_size = g.T * g.d_model;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
@@ -263,9 +263,9 @@ void residual_warp(const globals &g,
                         const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr,
                         const uint32_t cluster_id, const uint32_t cta_rank) {
   const uint32_t grid_m = g.T / CONFIG::BM;
-  const uint32_t grid_n = g.D / CONFIG::BN;
+  const uint32_t grid_n = g.d_model / CONFIG::BN;
 
-  const uint32_t problem_size = g.T * g.D;
+  const uint32_t problem_size = g.T * g.d_model;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   // create cache policy
@@ -442,9 +442,9 @@ void store_warpgroup(const globals &g,
   const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
 
   const uint32_t grid_m = g.T / CONFIG::BM;
-  const uint32_t grid_n = g.D / CONFIG::BN;
+  const uint32_t grid_n = g.d_model / CONFIG::BN;
 
-  const uint32_t problem_size = g.T * g.D;
+  const uint32_t problem_size = g.T * g.d_model;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint64_t gamma_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.gamma_ptr));

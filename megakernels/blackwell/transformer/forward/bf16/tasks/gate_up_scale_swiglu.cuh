@@ -78,8 +78,8 @@ struct globals {
   const CUtensorMap z_tmap;
 
   const uint32_t T;
-  const uint32_t D;
-  const uint32_t I;
+  const uint32_t d_model;
+  const uint32_t d_mlp;
 
   float const* row_scale_ptr;
 };
@@ -91,10 +91,10 @@ void load_warp(const globals &g,
                const uint32_t cluster_id, const uint32_t cta_rank,
                uint32_t &bitfield, uint32_t &buf_idx) {
   const uint32_t grid_m = g.T / CONFIG::BM;
-  const uint32_t grid_n = g.I / CONFIG::BN;
-  const uint32_t grid_k = g.D / CONFIG::BK;
+  const uint32_t grid_n = g.d_mlp / CONFIG::BN;
+  const uint32_t grid_k = g.d_model / CONFIG::BK;
 
-  const uint32_t problem_size = g.T * g.I;
+  const uint32_t problem_size = g.T * g.d_mlp;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
@@ -148,9 +148,9 @@ void compute_warp(const globals &g,
                   const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
                   const uint32_t cluster_id, const uint32_t cta_rank,
                   uint32_t &bitfield, uint32_t &buf_idx) {
-  const uint32_t grid_k = g.D / CONFIG::BK;
+  const uint32_t grid_k = g.d_model / CONFIG::BK;
 
-  const uint32_t problem_size = g.T * g.I;
+  const uint32_t problem_size = g.T * g.d_mlp;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
@@ -227,9 +227,9 @@ void store_warpgroup(const globals &g, uint32_t* gate_out_ptr,
   const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
 
   const uint32_t grid_m = g.T / CONFIG::BM;
-  const uint32_t grid_n = g.I / CONFIG::BN;
+  const uint32_t grid_n = g.d_mlp / CONFIG::BN;
 
-  const uint32_t problem_size = g.T * g.I;
+  const uint32_t problem_size = g.T * g.d_mlp;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint64_t row_scale_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_ptr));
