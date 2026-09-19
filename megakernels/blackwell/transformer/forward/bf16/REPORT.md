@@ -68,6 +68,9 @@ S, P \in \mathbb{R}^{B \times h_{q} \times T \times T} \\
 O \in \mathbb{R}^{B \times T \times d_{model}}
 $$
 
+### Resource Accounting
+#### FLOPS
+#### Bytes
 ### Formal Analysis
 ### Computational Graph
 

@@ -69,6 +69,9 @@ struct config {
 struct globals {
   const gate::globals gate_globals;
   const down::globals down_globals;
+
+  // cross-task handoff
+  uint32_t* gate_out_ptr;
 };
 
 template<typename CONFIG>
@@ -184,7 +187,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     if (warp_id == 0 && elect_thread()) {
       gate::load_warp<typename CONFIG::GATE>(g.gate_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
-      down::load_warp<typename CONFIG::DOWN, CONFIG::GATE::BN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
+      down::load_warp<typename CONFIG::DOWN, CONFIG::GATE::BN>(g.down_globals, g.gate_out_ptr, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
     } else if ((warp_id == 1 || warp_id == 2) && cta_rank == 0 && elect_thread()) {
       gate::compute_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
       down::compute_warp<typename CONFIG::DOWN, CONFIG::GATE::COMPUTE_PIPE_MBAR_OFFSET>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
@@ -209,7 +212,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
-    gate::store_warpgroup<typename CONFIG::GATE, CONFIG::STORE_PIPE_HANDOFF_BARRIER>(g.gate_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    gate::store_warpgroup<typename CONFIG::GATE, CONFIG::STORE_PIPE_HANDOFF_BARRIER>(g.gate_globals, g.gate_out_ptr, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
     down::store_warpgroup<typename CONFIG::DOWN>(g.down_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
   }
 
@@ -235,9 +238,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 #include <thread>
 #include "sampler.cuh"
 
-template<typename CONFIG>
-__host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
-  std::cout << "Shape - Sequence Length: " << T << ", Hidden Dimension: " << D << ", MLP Intermediate Dimension: " << I << std::endl;
+template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
+__host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+  std::cout << "Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
 
   gate::benchmark<typename CONFIG::GATE> gate_bench;
   down::benchmark<typename CONFIG::DOWN> down_bench;
@@ -248,37 +251,36 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = gate_bench.cache_footprint(T, D, I) + down_bench.cache_footprint(T, D, I);
+  const size_t cache_footprint = gate_bench.cache_footprint(T, d_model, d_mlp) + down_bench.cache_footprint(T, d_model, d_mlp);
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
-  const size_t size_task_status = T / CONFIG::GATE::BM;
-  std::vector<uint32_t*> task_status_ptrs(buf_count);
-  for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaMalloc(&task_status_ptrs[i], size_task_status * sizeof(uint32_t)));
-  }
+  const size_t size_gate_out = T / CONFIG::GATE::BM;
+  uint32_t* gate_out_base_ptr;
+  CHECK_CUDA(cudaMalloc(&gate_out_base_ptr, (WARMUP_ITERS + BENCHMARK_ITERS) * size_gate_out * sizeof(uint32_t)));
+
   gate_bench.allocate_device_memory(buf_count);
   down_bench.allocate_device_memory(buf_count, gate_bench.z_ptrs);
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
-  for (size_t i = 0; i < buf_count; i++) {
-    util::fill<uint32_t, util::FillMode::CONSTANT>(task_status_ptrs[i], size_task_status, 0.0f);
-  }
+  util::fill<uint32_t, util::FillMode::CONSTANT>(gate_out_base_ptr, (WARMUP_ITERS + BENCHMARK_ITERS) * size_gate_out, 0.0f);
   gate_bench.template initialize_device_memory<seed>(buf_count);
   down_bench.template initialize_device_memory<seed>(buf_count);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
   // prepare kernel inputs
-  std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(T, D, I, buf_count, task_status_ptrs);
-  std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(T, D, I, buf_count, task_status_ptrs);
+  std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(T, d_model, d_mlp, buf_count);
+  std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(T, d_model, d_mlp, buf_count);
 
   std::vector<globals> g;
-  for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{gate_globals[i], down_globals[i]});
+  for (size_t i = 0; i < WARMUP_ITERS + BENCHMARK_ITERS; i++) {
+    const size_t idx = i % buf_count;
+    uint32_t* gate_out_ptr = gate_out_base_ptr + (i * size_gate_out);
+    g.push_back(globals{gate_globals[idx], down_globals[idx], gate_out_ptr});
   }
 
   // set kernel attributes
@@ -305,26 +307,18 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
-  // iters
-  constexpr size_t warmup_iters = 1000;
-  constexpr size_t benchmark_iters = 500;
-
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < warmup_iters; i++) {
-    size_t idx = i % buf_count;
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
-    CHECK_CUDA(cudaMemsetAsync(task_status_ptrs[idx], 0, size_task_status * sizeof(uint32_t), stream));
+  for (size_t i = 0; i < WARMUP_ITERS; i++) {
+    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[i]));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &warmup_graph));
   CHECK_CUDA(cudaGraphInstantiate(&warmup_exec, warmup_graph, 0));
 
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < benchmark_iters; i++) {
-    size_t idx = i % buf_count;
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
-    CHECK_CUDA(cudaMemsetAsync(task_status_ptrs[idx], 0, size_task_status * sizeof(uint32_t), stream));
+  for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
+    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[WARMUP_ITERS + i]));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &benchmark_graph));
   CHECK_CUDA(cudaGraphInstantiate(&benchmark_exec, benchmark_graph, 0));
@@ -353,10 +347,10 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  const double runtime_ms = double(ms) / benchmark_iters;
+  const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = gate_bench.flops(T, D, I) + down_bench.flops(T, D, I);
+  const uint64_t flops = gate_bench.flops(T, d_model, d_mlp) + down_bench.flops(T, d_model, d_mlp);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -370,16 +364,14 @@ __host__ void benchmark(uint32_t T, uint32_t D, uint32_t I) {
   CHECK_CUDA(cudaGraphDestroy(warmup_graph));
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
-  for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaFree(task_status_ptrs[i]));
-  }
+  CHECK_CUDA(cudaFree(gate_out_base_ptr));
   gate_bench.clean_up(buf_count);
   down_bench.clean_up(buf_count);
 }
 
 __host__
 int main() {
-  benchmark<config<4, 2, 1, 4, 1, 4>>(8192, 8192, 8192);
+  benchmark<config<4, 2, 1, 4, 1, 4>, 500, 100>(8192, 4096, 16384);
 }
 
 #else
@@ -388,14 +380,14 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(gate::test_params &gate_test_params, down::test_params &down_test_params, cudaStream_t stream) {
+__host__ void test(gate::test_params &gate_test_params, down::test_params &down_test_params, uint32_t* gate_out_ptr, cudaStream_t stream) {
   gate::test<typename CONFIG::GATE> gate_test;
   down::test<typename CONFIG::DOWN> down_test;
 
   // prepare kernel inputs
   gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
   down::globals down_globals = down_test.prepare_kernel_inputs(down_test_params);
-  globals g{gate_globals, down_globals};
+  globals g{gate_globals, down_globals, gate_out_ptr};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -415,29 +407,29 @@ __host__ void test(gate::test_params &gate_test_params, down::test_params &down_
 __host__
 void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z1, const at::Tensor& row_scale_ptr,
                      const at::Tensor& WD, const at::Tensor& R, at::Tensor& Z2, const at::Tensor& gamma_ptr, at::Tensor& ss_ptr,
-                     uint32_t T, uint32_t D, uint32_t I,
-                     at::Tensor& task_status_ptr) {
+                     uint32_t T, uint32_t d_model, uint32_t d_mlp,
+                     at::Tensor& gate_out_ptr) {
   gate::test_params gate_test_params{
     reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
-    T, D, I,
-    row_scale_ptr.data_ptr<float>(),
-    reinterpret_cast<uint32_t*>(task_status_ptr.data_ptr<int32_t>())
+    T, d_model, d_mlp,
+    row_scale_ptr.data_ptr<float>()
   };
   down::test_params down_test_params{
     reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WD.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(R.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(Z2.data_ptr<at::BFloat16>()),
-    T, D, I,
+    T, d_model, d_mlp,
     gamma_ptr.data_ptr<float>(),
-    ss_ptr.data_ptr<float>(),
-    reinterpret_cast<uint32_t*>(task_status_ptr.data_ptr<int32_t>())
+    ss_ptr.data_ptr<float>()
   };
-  
-  test<config<4, 2, 1, 4, 1, 4>>(gate_test_params, down_test_params, at::cuda::getCurrentCUDAStream());
+
+  test<config<4, 2, 0, 0, 0, 0>>(gate_test_params, down_test_params,
+                                 reinterpret_cast<uint32_t*>(gate_out_ptr.data_ptr<int32_t>()),
+                                 at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
@@ -446,8 +438,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("Z1"), pybind11::arg("row_scale_ptr"),
         // down params
         pybind11::arg("WD"), pybind11::arg("R"), pybind11::arg("Z2"), pybind11::arg("gamma_ptr"), pybind11::arg("ss_ptr"),
-        pybind11::arg("T"), pybind11::arg("D"), pybind11::arg("I"),
-        pybind11::arg("task_status_ptr"));
+        pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"),
+        pybind11::arg("gate_out_ptr"));
 }
 
 #endif

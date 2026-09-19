@@ -82,7 +82,6 @@ struct globals {
   const uint32_t I;
 
   float const* row_scale_ptr;
-  uint32_t* task_status_ptr;
 };
 
 template<typename CONFIG>
@@ -219,7 +218,7 @@ void compute_warp(const globals &g,
 
 template<typename CONFIG, uint32_t STORE_PIPE_HANDOFF_BARRIER>
 __device__ __forceinline__
-void store_warpgroup(const globals &g,
+void store_warpgroup(const globals &g, uint32_t* gate_out_ptr,
                      const uint32_t warpgroup_id, const uint32_t warp_id,
                      const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
                      const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id) {
@@ -234,7 +233,7 @@ void store_warpgroup(const globals &g,
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint64_t row_scale_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_ptr));
-  const uint64_t task_status_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.task_status_ptr));
+  const uint64_t gate_out_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(gate_out_ptr));
 
   const uint32_t gate_buf_addr = __tmem_base_addr + CONFIG::GATE_BUF_OFFSET + (((cta_rank * 128) + (store_warp_id * 32)) << 16) + (store_warpgroup_id * (CONFIG::BN >> 1));
   const uint32_t value_buf_addr = __tmem_base_addr + CONFIG::VALUE_BUF_OFFSET + (((cta_rank * 128) + (store_warp_id * 32)) << 16) + (store_warpgroup_id * (CONFIG::BN >> 1));
@@ -505,8 +504,8 @@ void store_warpgroup(const globals &g,
       asm volatile("fence.acq_rel.gpu;\n" ::: "memory");
 
       // increment task row task-completed count
-      const uint64_t task_status_addr = task_status_base_addr + (((task_m * 2) + cta_rank) * sizeof(uint32_t));
-      asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(task_status_addr), "n"(1u) : "memory");
+      const uint64_t gate_out_addr = gate_out_base_addr + (((task_m * 2) + cta_rank) * sizeof(uint32_t));
+      asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(gate_out_addr), "n"(1u) : "memory");
     }
     __syncwarp();
   }
@@ -535,11 +534,11 @@ struct benchmark {
   std::vector<CUtensorMap> z_tmaps;
 
   __host__
-  size_t cache_footprint(uint32_t T, uint32_t D, uint32_t I) {
-    size_x = size_t(T) * D;
-    size_wg = size_t(D) * I;
-    size_wu = size_t(D) * I;
-    size_z = size_t(T) * I;
+  size_t cache_footprint(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+    size_x = size_t(T) * d_model;
+    size_wg = size_t(d_model) * d_mlp;
+    size_wu = size_t(d_model) * d_mlp;
+    size_z = size_t(T) * d_mlp;
     size_row_scale = size_t(T);
 
     return ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + (size_row_scale * sizeof(float));
@@ -574,7 +573,7 @@ struct benchmark {
   }
 
   __host__
-  std::vector<globals> prepare_kernel_inputs(uint32_t T, uint32_t D, uint32_t I, size_t buf_count, std::vector<uint32_t*> task_status_ptrs) {
+  std::vector<globals> prepare_kernel_inputs(uint32_t T, uint32_t d_model, uint32_t d_mlp, size_t buf_count) {
     x_tmaps.resize(buf_count);
     wg_tmaps.resize(buf_count);
     wu_tmaps.resize(buf_count);
@@ -582,23 +581,23 @@ struct benchmark {
 
     constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
     for (size_t i = 0; i < buf_count; i++) {
-      init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, D);
-      init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], I, D);
-      init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], I, D);
-      init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, I);
+      init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, d_model);
+      init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmaps[i], wg_ptrs[i], d_mlp, d_model);
+      init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmaps[i], wu_ptrs[i], d_mlp, d_model);
+      init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, d_mlp);
     }
 
     std::vector<globals> g;
     for (size_t i = 0; i < buf_count; i++) {
-      g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, D, I, row_scale_ptrs[i], task_status_ptrs[i]});
+      g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], T, d_model, d_mlp, row_scale_ptrs[i]});
     }
 
     return g;
   }
 
   __host__
-  uint64_t flops(uint32_t T, uint32_t D, uint32_t I) {
-    return uint64_t(2) * 2 * T * D * I;
+  uint64_t flops(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+    return uint64_t(2) * 2 * T * d_mlp * d_model;
   }
 
   __host__
@@ -620,12 +619,10 @@ struct test_params {
   __nv_bfloat16* Z;
 
   uint32_t T;
-  uint32_t D;
-  uint32_t I;
+  uint32_t d_model;
+  uint32_t d_mlp;
 
   float* row_scale_ptr;
-
-  uint32_t* task_status_ptr;
 };
 
 template<typename CONFIG>
@@ -638,12 +635,12 @@ struct test {
   __host__
   globals prepare_kernel_inputs(test_params &params) {
     constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
-    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, params.X, params.T, params.D);
-    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, params.WG, params.I, params.D);
-    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, params.WU, params.I, params.D);
-    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, params.Z, params.T, params.I);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, params.X, params.T, params.d_model);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, params.WG, params.d_mlp, params.d_model);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, params.WU, params.d_mlp, params.d_model);
+    init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, params.Z, params.T, params.d_mlp);
 
-    return globals{x_tmap, wg_tmap, wu_tmap, z_tmap, params.T, params.D, params.I, params.row_scale_ptr, params.task_status_ptr};
+    return globals{x_tmap, wg_tmap, wu_tmap, z_tmap, params.T, params.d_model, params.d_mlp, params.row_scale_ptr};
   }
 };
 
