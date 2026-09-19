@@ -617,7 +617,7 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 #include <thread>
 #include "sampler.cuh"
 
-template<typename CONFIG>
+template<typename CONFIG, size_t WARMUP_ITERS, size_t BENCHMARK_ITERS>
 __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   std::cout << "Shape: " << M << " * " << N << " * " << K << std::endl;
 
@@ -698,13 +698,9 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
-  // iters
-  constexpr size_t warmup_iters = 3000;
-  constexpr size_t benchmark_iters = 2000;
-
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < warmup_iters; i++) {
+  for (size_t i = 0; i < WARMUP_ITERS; i++) {
     size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
@@ -713,7 +709,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < benchmark_iters; i++) {
+  for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
     size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
@@ -744,7 +740,7 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  const double runtime_ms = double(ms) / benchmark_iters;
+  const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
   const uint64_t flops = uint64_t(2) * M * N * K;
@@ -770,12 +766,12 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
 __host__
 int main() {
-  // LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE
-  // benchmark<config<4, 2, 0, 0>>(1024, 1024, 1024);
-  // benchmark<config<4, 2, 0, 0>>(2048, 2048, 2048);
-  // benchmark<config<4, 2, 0, 0>>(4096, 4096, 4096);
-  benchmark<config<4, 2, 1, 4>>(8192, 8192, 8192);
-  // benchmark<config<4, 2, 1, 8>>(16384, 16384, 16384);
+  // config<LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE>
+  // benchmark<config<4, 2, 0, 0>, 12000, 8000>(1024, 1024, 1024);
+  // benchmark<config<4, 2, 0, 0>, 12000, 8000>(2048, 2048, 2048);
+  // benchmark<config<4, 2, 0, 0>, 12000, 8000>(4096, 4096, 4096);
+  benchmark<config<4, 2, 1, 4>, 3000, 2000>(8192, 8192, 8192);
+  // benchmark<config<4, 2, 1, 8>, 500, 333>(16384, 16384, 16384);
 }
 
 #else
@@ -817,23 +813,10 @@ __host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_
 
 __host__
 void test_entrypoint(const at::Tensor& A, const at::Tensor& B, at::Tensor& D, uint32_t M, uint32_t N, uint32_t K) {
-  if (M == 1024 || M == 2048 || M == 4096) {
-    test<config<4, 2, 0, 0>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                             M, N, K, at::cuda::getCurrentCUDAStream());
-  } else if (M == 8192) {
-    test<config<4, 2, 1, 4>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                             M, N, K, at::cuda::getCurrentCUDAStream());
-  } else {
-    test<config<4, 2, 1, 8>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                             M, N, K, at::cuda::getCurrentCUDAStream());
-  }
-  
+  test<config<4, 2, 0, 0>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
+                           reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
+                           reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
+                           M, N, K, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
