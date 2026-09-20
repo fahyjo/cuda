@@ -6,12 +6,12 @@
 
 namespace util = bench::util;
 
-namespace tasks::down_residual_norm {
+namespace tasks::out_down_residual_norm {
 
 template<uint32_t _LOAD_PIPE_DEPTH, uint32_t _LOAD_PIPE_OFFSET, uint32_t _LOAD_PIPE_MBARS, uint32_t _LOAD_PIPE_MBAR_OFFSET,
          uint32_t _STORE_PIPE_DEPTH, uint32_t _STORE_PIPE_OFFSET,
          uint32_t _COMPUTE_PIPE_DEPTH, uint32_t _COMPUTE_PIPE_MBARS, uint32_t _COMPUTE_PIPE_MBAR_OFFSET,
-         uint32_t _DOWN_MBAR_OFFSET, uint32_t _DOWN_SMEM_OFFSET, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
+         uint32_t _OUT_DOWN_MBAR_OFFSET, uint32_t _OUT_DOWN_SMEM_OFFSET, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
   static constexpr uint32_t BM = 128;
@@ -65,7 +65,7 @@ struct config {
   static constexpr uint32_t RESIDUAL_PIPE_OFFSET = STORE_PIPE_OFFSET;
 
   static constexpr uint32_t RESIDUAL_PIPE_MBARS = RESIDUAL_PIPE_DEPTH;
-  static constexpr uint32_t RESIDUAL_PIPE_MBAR_OFFSET = _DOWN_MBAR_OFFSET;
+  static constexpr uint32_t RESIDUAL_PIPE_MBAR_OFFSET = _OUT_DOWN_MBAR_OFFSET;
 
   static constexpr uint32_t RESIDUAL_STAGES = STORE_STAGES >> 1;
   static constexpr uint32_t RESIDUAL_PIPE_BUFFER_SIZE = STORE_PIPE_BUFFER_SIZE;
@@ -74,7 +74,7 @@ struct config {
 
   // local gamma pipe
   static constexpr uint32_t GAMMA_PIPE_DEPTH = 2;
-  static constexpr uint32_t GAMMA_PIPE_OFFSET = _DOWN_SMEM_OFFSET;
+  static constexpr uint32_t GAMMA_PIPE_OFFSET = _OUT_DOWN_SMEM_OFFSET;
 
   static constexpr uint32_t GAMMA_PIPE_MBARS = GAMMA_PIPE_DEPTH * 1;
   static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = RESIDUAL_PIPE_MBAR_OFFSET + (RESIDUAL_PIPE_MBARS * 8);
@@ -93,13 +93,13 @@ struct config {
 
 struct globals {
   const CUtensorMap x_tmap;
-  const CUtensorMap wd_tmap;
+  const CUtensorMap w_tmap;
   const CUtensorMap r_tmap;
   const CUtensorMap z_tmap;
 
   const uint32_t T;
   const uint32_t d_model;
-  const uint32_t d_mlp;
+  const uint32_t K;
 
   __nv_bfloat16 const* gamma_ptr;
   float* ss_ptr;
@@ -113,7 +113,7 @@ void load_warp(const globals &g, uint32_t* gate_out_ptr,
                uint32_t &bitfield, uint32_t &buf_idx) {
   const uint32_t grid_m = g.T / CONFIG::BM;
   const uint32_t grid_n = g.d_model / CONFIG::BN;
-  const uint32_t grid_k = g.d_mlp / CONFIG::BK;
+  const uint32_t grid_k = g.K / CONFIG::BK;
 
   const uint32_t problem_size = g.T * g.d_model;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
@@ -136,7 +136,7 @@ void load_warp(const globals &g, uint32_t* gate_out_ptr,
 
     // block until input is ready
     const uint64_t gate_out_addr = gate_out_base_addr + (((task_m * 2) + cta_rank) * sizeof(uint32_t));
-    const uint32_t target = (g.d_mlp / GATE_TASK_N) * 2;
+    const uint32_t target = (g.K / GATE_TASK_N) * 2;
     uint32_t count;
     do {
       asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(count) : "l"(gate_out_addr) : "memory"); 
@@ -164,9 +164,9 @@ void load_warp(const globals &g, uint32_t* gate_out_ptr,
       asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
                   :: "r"(a_partition_addr), "l"((const void*)&g.x_tmap), "n"(0), "r"(offset_m), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
       asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                  :: "r"(b1_partition_addr), "l"((const void*)&g.wd_tmap), "n"(0), "r"(offset_n1), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+                  :: "r"(b1_partition_addr), "l"((const void*)&g.w_tmap), "n"(0), "r"(offset_n1), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
       asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
-                  :: "r"(b2_partition_addr), "l"((const void*)&g.wd_tmap), "n"(0), "r"(offset_n2), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
+                  :: "r"(b2_partition_addr), "l"((const void*)&g.w_tmap), "n"(0), "r"(offset_n2), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
 
       // flip mma phase when cycle through buffers
       buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
@@ -184,7 +184,7 @@ void compute_warp(const globals &g,
                   const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
                   const uint32_t cluster_id, const uint32_t cta_rank,
                   uint32_t &bitfield, uint32_t &buf_idx) {
-  const uint32_t grid_k = g.d_mlp / CONFIG::BK;
+  const uint32_t grid_k = g.K / CONFIG::BK;
 
   const uint32_t problem_size = g.T * g.d_model;
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
@@ -510,17 +510,17 @@ void store_warpgroup(const globals &g,
                     : "r"(buf_addr));
       }
 
-      // load down (tmem -> rmem)
-      float down[CONFIG::STORE_TMA_K];
+      // load mma (tmem -> rmem)
+      float mma[CONFIG::STORE_TMA_K];
       asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, [%32];\n"
-                  : "=f"(down[0]),   "=f"(down[1]),   "=f"(down[2]),   "=f"(down[3]),
-                    "=f"(down[4]),   "=f"(down[5]),   "=f"(down[6]),   "=f"(down[7]),
-                    "=f"(down[8]),   "=f"(down[9]),   "=f"(down[10]),  "=f"(down[11]),
-                    "=f"(down[12]),  "=f"(down[13]),  "=f"(down[14]),  "=f"(down[15]),
-                    "=f"(down[16]),  "=f"(down[17]),  "=f"(down[18]),  "=f"(down[19]),
-                    "=f"(down[20]),  "=f"(down[21]),  "=f"(down[22]),  "=f"(down[23]),
-                    "=f"(down[24]),  "=f"(down[25]),  "=f"(down[26]),  "=f"(down[27]),
-                    "=f"(down[28]),  "=f"(down[29]),  "=f"(down[30]),  "=f"(down[31])
+                  : "=f"(mma[0]),   "=f"(mma[1]),   "=f"(mma[2]),   "=f"(mma[3]),
+                    "=f"(mma[4]),   "=f"(mma[5]),   "=f"(mma[6]),   "=f"(mma[7]),
+                    "=f"(mma[8]),   "=f"(mma[9]),   "=f"(mma[10]),  "=f"(mma[11]),
+                    "=f"(mma[12]),  "=f"(mma[13]),  "=f"(mma[14]),  "=f"(mma[15]),
+                    "=f"(mma[16]),  "=f"(mma[17]),  "=f"(mma[18]),  "=f"(mma[19]),
+                    "=f"(mma[20]),  "=f"(mma[21]),  "=f"(mma[22]),  "=f"(mma[23]),
+                    "=f"(mma[24]),  "=f"(mma[25]),  "=f"(mma[26]),  "=f"(mma[27]),
+                    "=f"(mma[28]),  "=f"(mma[29]),  "=f"(mma[30]),  "=f"(mma[31])
                   : "r"(compute_pipe_addr + (iter_stage * 32)));
 
       if (iter_stage == CONFIG::STORE_STAGES - 1) {
@@ -566,17 +566,17 @@ void store_warpgroup(const globals &g,
       for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
         const float hi = __uint_as_float(r[i] & 0xFFFF0000u);
         const float lo = __uint_as_float(r[i] << 16);
-        add2(down[i*2], down[i*2+1], down[i*2], down[i*2+1], lo, hi);
+        add2(mma[i*2], mma[i*2+1], mma[i*2], mma[i*2+1], lo, hi);
       }
 
       // compute squared-sum
       float ss0, ss1, ss2, ss3;
-      mul2(ss0, ss1, down[0], down[1], down[0], down[1]);
-      mul2(ss2, ss3, down[2], down[3], down[2], down[3]);
+      mul2(ss0, ss1, mma[0], mma[1], mma[0], mma[1]);
+      mul2(ss2, ss3, mma[2], mma[3], mma[2], mma[3]);
       #pragma unroll
       for (int i = 4; i < CONFIG::STORE_TMA_K; i += 4) {
-        fma2(ss0, ss1, down[i], down[i+1], down[i], down[i+1], ss0, ss1);
-        fma2(ss2, ss3, down[i+2], down[i+3], down[i+2], down[i+3], ss2, ss3);
+        fma2(ss0, ss1, mma[i], mma[i+1], mma[i], mma[i+1], ss0, ss1);
+        fma2(ss2, ss3, mma[i+2], mma[i+3], mma[i+2], mma[i+3], ss2, ss3);
       }
       add2(ss0, ss1, ss0, ss1, ss2, ss3);
       ss += ss0;
@@ -587,15 +587,15 @@ void store_warpgroup(const globals &g,
       for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
         const float hi = __uint_as_float(gamma[i] & 0xFFFF0000u);
         const float lo = __uint_as_float(gamma[i] << 16);
-        mul2(down[i*2], down[i*2+1], down[i*2], down[i*2+1], lo, hi);
+        mul2(mma[i*2], mma[i*2+1], mma[i*2], mma[i*2+1], lo, hi);
       }
 
       // f32 -> bf16
-      uint32_t down_bf16[CONFIG::STORE_TMA_K >> 1];
+      uint32_t mma_bf16[CONFIG::STORE_TMA_K >> 1];
       #pragma unroll
       for (int i = 0; i < CONFIG::STORE_TMA_K >> 1; i++) {
-        nv_bfloat162 packed = __float22bfloat162_rn({down[i*2], down[i*2+1]});
-        down_bf16[i] = *reinterpret_cast<uint32_t*>(&packed);
+        nv_bfloat162 packed = __float22bfloat162_rn({mma[i*2], mma[i*2+1]});
+        mma_bf16[i] = *reinterpret_cast<uint32_t*>(&packed);
       }
 
       // rmem -> smem
@@ -607,7 +607,7 @@ void store_warpgroup(const globals &g,
         const uint32_t swizzle_addr = swizzle_base_addr + swizzle_offset;
         const uint32_t idx = i * 4;
         asm volatile("st.shared::cta.v4.b32 [%0], {%1, %2, %3, %4};\n"
-                    :: "r"(swizzle_addr), "r"(down_bf16[idx]), "r"(down_bf16[idx+1]), "r"(down_bf16[idx+2]), "r"(down_bf16[idx+3]) : "memory");
+                    :: "r"(swizzle_addr), "r"(mma_bf16[idx]), "r"(mma_bf16[idx+1]), "r"(mma_bf16[idx+2]), "r"(mma_bf16[idx+3]) : "memory");
       }
 
       // guarantee all st.shared operations are visible to async proxy
@@ -639,47 +639,47 @@ void store_warpgroup(const globals &g,
 template<typename CONFIG>
 struct benchmark {
   size_t size_x;
-  size_t size_wd;
+  size_t size_w;
   size_t size_r;
   size_t size_z;
   size_t size_gamma;
   size_t size_ss;
 
   std::vector<__nv_bfloat16*> x_ptrs;
-  std::vector<__nv_bfloat16*> wd_ptrs;
+  std::vector<__nv_bfloat16*> w_ptrs;
   std::vector<__nv_bfloat16*> r_ptrs;
   std::vector<__nv_bfloat16*> z_ptrs;
   std::vector<__nv_bfloat16*> gamma_ptrs;
   std::vector<float*> ss_ptrs;
 
   std::vector<CUtensorMap> x_tmaps;
-  std::vector<CUtensorMap> wd_tmaps;
+  std::vector<CUtensorMap> w_tmaps;
   std::vector<CUtensorMap> r_tmaps;
   std::vector<CUtensorMap> z_tmaps;
 
   __host__
-  size_t cache_footprint(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
-    size_x = size_t(T) * d_mlp;
-    size_wd = size_t(d_mlp) * d_model;
+  size_t cache_footprint(uint32_t T, uint32_t d_model, uint32_t K) {
+    size_x = size_t(T) * K;
+    size_w = size_t(K) * d_model;
     size_r = size_t(T) * d_model;
     size_z = size_t(T) * d_model;
     size_gamma = size_t(d_model);
     size_ss = (size_t(T) * d_model) / CONFIG::BN;
 
-    return ((size_x + size_wd + size_r + size_z + size_gamma) * sizeof(__nv_bfloat16)) + (size_ss * sizeof(float));
+    return ((size_x + size_w + size_r + size_z + size_gamma) * sizeof(__nv_bfloat16)) + (size_ss * sizeof(float));
   }
 
   __host__
   void allocate_device_memory(size_t buf_count, const std::vector<__nv_bfloat16*> &gate_z_ptrs) {
     x_ptrs = gate_z_ptrs;
-    wd_ptrs.resize(buf_count);
+    w_ptrs.resize(buf_count);
     r_ptrs.resize(buf_count);
     z_ptrs.resize(buf_count);
     gamma_ptrs.resize(buf_count);
     ss_ptrs.resize(buf_count);
 
     for (size_t i = 0; i < buf_count; i++) {
-      CHECK_CUDA(cudaMalloc(&wd_ptrs[i], size_wd * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&w_ptrs[i], size_w * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&r_ptrs[i], size_r * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&gamma_ptrs[i], size_gamma * sizeof(__nv_bfloat16)));
@@ -690,7 +690,7 @@ struct benchmark {
   template<uint64_t SEED>
   __host__ void initialize_device_memory(size_t buf_count) {
     for (size_t i = 0; i < buf_count; i++) {
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wd_ptrs[i], size_wd, SEED + i * 100 + 1, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, SEED + i * 100 + 1, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(r_ptrs[i], size_r, SEED + i * 100 + 2, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, SEED + i * 100 + 3, 0.02f, 0.08f);
@@ -699,37 +699,37 @@ struct benchmark {
   }
 
   __host__
-  std::vector<globals> prepare_kernel_inputs(uint32_t T, uint32_t d_model, uint32_t d_mlp, size_t buf_count) {
+  std::vector<globals> prepare_kernel_inputs(uint32_t T, uint32_t d_model, uint32_t K, size_t buf_count) {
     x_tmaps.resize(buf_count);
-    wd_tmaps.resize(buf_count);
+    w_tmaps.resize(buf_count);
     r_tmaps.resize(buf_count);
     z_tmaps.resize(buf_count);
 
-    constexpr uint32_t WD_BOX_HEIGHT = CONFIG::BN >> 1;
+    constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
     for (size_t i = 0; i < buf_count; i++) {
-      init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, d_mlp);
-      init_3d_tensor_map<WD_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wd_tmaps[i], wd_ptrs[i], d_model, d_mlp);
+      init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], T, K);
+      init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&w_tmaps[i], w_ptrs[i], d_model, K);
       init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&r_tmaps[i], r_ptrs[i], T, d_model);
       init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmaps[i], z_ptrs[i], T, d_model);
     }
 
     std::vector<globals> g;
     for (size_t i = 0; i < buf_count; i++) {
-      g.push_back(globals{x_tmaps[i], wd_tmaps[i], r_tmaps[i], z_tmaps[i], T, d_model, d_mlp, gamma_ptrs[i], ss_ptrs[i]});
+      g.push_back(globals{x_tmaps[i], w_tmaps[i], r_tmaps[i], z_tmaps[i], T, d_model, K, gamma_ptrs[i], ss_ptrs[i]});
     }
 
     return g;
   }
 
   __host__
-  uint64_t flops(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
-    return uint64_t(2) * T * d_model * d_mlp;
+  uint64_t flops(uint32_t T, uint32_t d_model, uint32_t K) {
+    return uint64_t(2) * T * d_model * K;
   }
 
   __host__
   void clean_up(size_t buf_count) {
     for (size_t i = 0; i < buf_count; i++) {
-      CHECK_CUDA(cudaFree(wd_ptrs[i]));
+      CHECK_CUDA(cudaFree(w_ptrs[i]));
       CHECK_CUDA(cudaFree(r_ptrs[i]));
       CHECK_CUDA(cudaFree(z_ptrs[i]));
       CHECK_CUDA(cudaFree(gamma_ptrs[i]));
@@ -740,13 +740,13 @@ struct benchmark {
 
 struct test_params {
   __nv_bfloat16* X;
-  __nv_bfloat16* WD;
+  __nv_bfloat16* W;
   __nv_bfloat16* R;
   __nv_bfloat16* Z;
 
   uint32_t T;
   uint32_t d_model;
-  uint32_t d_mlp;
+  uint32_t K;
 
   __nv_bfloat16 const* gamma_ptr;
   float* ss_ptr;
@@ -755,19 +755,19 @@ struct test_params {
 template<typename CONFIG>
 struct test {
   CUtensorMap x_tmap;
-  CUtensorMap wd_tmap;
+  CUtensorMap w_tmap;
   CUtensorMap r_tmap;
   CUtensorMap z_tmap;
 
   __host__
   globals prepare_kernel_inputs(test_params &params) {
-    constexpr uint32_t WD_BOX_HEIGHT = CONFIG::BN >> 1;
-    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, params.X, params.T, params.d_mlp);
-    init_3d_tensor_map<WD_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wd_tmap, params.WD, params.d_model, params.d_mlp);
+    constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+    init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, params.X, params.T, params.K);
+    init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&w_tmap, params.W, params.d_model, params.K);
     init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&r_tmap, params.R, params.T, params.d_model);
     init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, params.Z, params.T, params.d_model);
 
-    return globals{x_tmap, wd_tmap, r_tmap, z_tmap, params.T, params.d_model, params.d_mlp, params.gamma_ptr, params.ss_ptr};
+    return globals{x_tmap, w_tmap, r_tmap, z_tmap, params.T, params.d_model, params.K, params.gamma_ptr, params.ss_ptr};
   }
 };
 

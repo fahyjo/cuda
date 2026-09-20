@@ -3,11 +3,11 @@
 #include <iostream>
 #include "common.cuh"
 #include "macros.cuh"
-#include "tasks/down_residual_norm.cuh"
+#include "tasks/out_down_residual_norm.cuh"
 #include "tasks/gate_up_scale_swiglu.cuh"
 #include "util.cuh"
 
-namespace down = tasks::down_residual_norm;
+namespace down = tasks::out_down_residual_norm;
 namespace gate = tasks::gate_up_scale_swiglu;
 namespace util = bench::util;
 
