@@ -25,7 +25,7 @@ test_image = (
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
   .add_local_dir(f"{REPO_ROOT}/testing", f"{REMOTE_DIR}/testing")
 )
-app = modal.App(name="b200-bf16-gemm")
+app = modal.App(name="b200-bf16-gemm-single")
 
 
 def run_kernel(args):
