@@ -533,6 +533,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
       // load gamma (gmem -> smem)
       if (store_warp_id == 0 && elect_thread()) {
+        // guarantee all prior generic proxy reads are ordered before all subsequent async proxy writes
+        asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
+
         // cta 0 / cta 1 execute arrive / expect-tx operation on cta 0 / cta load mbarrier
         const uint32_t load_mbar_addr = gamma_pipe_mbar_addr;
         asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cluster.b64 _, [%0], %1;\n"
@@ -569,7 +572,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
           const uint32_t idx = i * 4;
           asm volatile("ld.shared::cta.v4.b32 {%0, %1, %2, %3}, [%4];\n"
                       : "=r"(gamma[idx]),   "=r"(gamma[idx+1]), "=r"(gamma[idx+2]), "=r"(gamma[idx+3])
-                      : "r"(buf_addr));
+                      : "r"(buf_addr) : "memory");
         }
 
         // load mma (tmem -> rmem)
@@ -615,6 +618,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       : "=f"(r[idx]), "=f"(r[idx+1]), "=f"(r[idx+2]), "=f"(r[idx+3])
                       : "r"(swizzle_addr) : "memory");
         }
+
+        // guarantee all prior generic proxy reads are ordered before all subsequent async proxy writes
+        asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
 
         // arrive on residual buffer empty barrier
         asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(residual_pipe_buffer_empty_barrier), "n"(WARP_SIZE + WARPGROUP_SIZE) : "memory");
