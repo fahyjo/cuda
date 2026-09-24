@@ -1,7 +1,7 @@
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
     DOCKER_IMAGE := nvidia/cuda:13.2.0-devel-ubuntu24.04
-    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/code -w /code/kernels/b200/fused/out_down_residual_norm/ $(DOCKER_IMAGE)
+    CMD_PREFIX := docker run --rm --platform linux/amd64 -v $(shell git -C $(PWD) rev-parse --show-toplevel):/code -w /code/kernels/b200/fused/out_down_residual_norm/double/ $(DOCKER_IMAGE)
     ROOT := /code
 else
     CMD_PREFIX :=
@@ -16,6 +16,7 @@ SRC := kernel.cu
 
 NVCC := nvcc
 PYTHON := python3
+APP_NAME := b200-out-down-residual-norm-double
 
 NVCCFLAGS += --std=c++20 -O3 --use_fast_math
 NVCCFLAGS += --expt-extended-lambda --expt-relaxed-constexpr
@@ -51,10 +52,10 @@ KERNEL_PTX := $(dir $(OUT))kernel.ptx
 KERNEL_SASS := $(dir $(OUT))kernel.sass
 
 bench:
-	modal run main.py --mode benchmark
+	APP_NAME=$(APP_NAME) modal run ../main.py --mode benchmark
 	
 test:
-	modal run main.py --mode test
+	APP_NAME=$(APP_NAME) modal run ../main.py --mode test
 
 bin:
 	@mkdir -p $(dir $(OUT))
