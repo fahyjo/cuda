@@ -16,6 +16,7 @@ SRC := kernel.cu
 
 NVCC := nvcc
 PYTHON := python3
+APP_NAME := b200-bf16-gemm-cublaslt
 
 NVCCFLAGS += --std=c++20 -O3 --use_fast_math
 NVCCFLAGS += --expt-extended-lambda --expt-relaxed-constexpr
@@ -46,10 +47,10 @@ LDFLAGS += -lnvidia-ml
 endif
 
 bench:
-	modal run main.py --mode benchmark
+	APP_NAME=$(APP_NAME) modal run ../../main.py --mode benchmark
 	
 test:
-	modal run main.py --mode test
+	APP_NAME=$(APP_NAME) modal run ../../main.py --mode test
 
 bin:
 	@mkdir -p $(dir $(OUT))

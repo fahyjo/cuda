@@ -243,8 +243,9 @@ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_t M, uint
 
 __host__
 void test_entrypoint(const at::Tensor& A, const at::Tensor& B, at::Tensor& D, uint32_t M, uint32_t N, uint32_t K) {
+  const at::Tensor B_kn = B.t().contiguous();
   test(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-       reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
+       reinterpret_cast<__nv_bfloat16*>(B_kn.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
        M, N, K, at::cuda::getCurrentCUDAStream());
 }
