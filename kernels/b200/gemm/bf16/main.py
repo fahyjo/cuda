@@ -1,11 +1,15 @@
 import modal
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 REMOTE_DIR = "/code"
 REPO_ROOT = (subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True,
             ).stdout.strip()
             if modal.is_local() else REMOTE_DIR)
+SHARED_DIR = Path(__file__).resolve().parent
+APP_NAME = os.environ.get("APP_NAME", "b200-bf16-gemm")
 
 
 bench_image = (
@@ -21,11 +25,11 @@ test_image = (
   .uv_pip_install("torch", "numpy", index_url="https://download.pytorch.org/whl/cu130")
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
-  .add_local_file("test.py", f"{REMOTE_DIR}/test.py")
+  .add_local_file(f"{SHARED_DIR}/test.py", f"{REMOTE_DIR}/test.py")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
   .add_local_dir(f"{REPO_ROOT}/testing", f"{REMOTE_DIR}/testing")
 )
-app = modal.App(name="b200-bf16-gemm-single")
+app = modal.App(name=APP_NAME)
 
 
 def run_kernel(args):
