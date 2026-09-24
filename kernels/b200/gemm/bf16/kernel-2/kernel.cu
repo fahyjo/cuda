@@ -782,19 +782,19 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_t M, uint32_t N, uint32_t K, cudaStream_t stream) {
+__host__ void test(__nv_bfloat16* a_ptr, __nv_bfloat16* b_ptr, __nv_bfloat16* d_ptr, uint32_t M, uint32_t N, uint32_t K, cudaStream_t stream) {
   // prepare kernel inputs
   CUtensorMap a_tmap;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmap, A, M, K);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmap, a_ptr, M, K);
 
   CUtensorMap b_tmap;
   constexpr uint32_t B_BOX_HEIGHT = CONFIG::BN >> 1;
-  init_3d_tensor_map<B_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmap, B, N, K);
+  init_3d_tensor_map<B_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmap, b_ptr, N, K);
 
   CUtensorMap d_tmap;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmap, D, M, N);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&d_tmap, d_ptr, M, N);
 
-  globals g {a_tmap, b_tmap, d_tmap, M, N, K};
+  globals g{a_tmap, b_tmap, d_tmap, M, N, K};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
