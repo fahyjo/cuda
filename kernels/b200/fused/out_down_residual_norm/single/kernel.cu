@@ -922,8 +922,8 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t K) {
 __host__
 int main() {
   // config<TASK_MODE, GROUP_SIZE>
-  benchmark<config<0, 0>, 10000, 5000>(8192, 4096, 4096);
-  benchmark<config<1, 8>, 3000, 2000>(8192, 4096, 16384);
+  // benchmark<config<0, 0>, 12000, 8000>(8192, 4096, 4096);
+  benchmark<config<0, 0>, 3000, 2000>(8192, 4096, 16384);
 }
 
 #else
