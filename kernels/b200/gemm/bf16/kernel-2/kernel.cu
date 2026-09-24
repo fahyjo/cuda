@@ -12,7 +12,7 @@ static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 3;
 static constexpr uint32_t CLUSTER_SIZE = 2;
 static constexpr uint32_t NUM_CLUSTERS = 74;
 
-template<uint32_t _LOAD_PIPE_DEPTH, uint32_t _STORE_PIPE_DEPTH, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
+template<uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
   static constexpr uint32_t BM = 128;
@@ -34,10 +34,10 @@ struct config {
                                    | ((BM * 2) >> 4U << 24U); // M dim
 
   // load pipe
-  static constexpr uint32_t LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
+  static constexpr uint32_t LOAD_PIPE_DEPTH = 4;
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
 
-  static constexpr uint32_t LOAD_PIPE_MBARS = _LOAD_PIPE_DEPTH * 2;
+  static constexpr uint32_t LOAD_PIPE_MBARS = LOAD_PIPE_DEPTH * 2;
   static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = 0;
 
   static constexpr uint32_t A_PARTITION_SIZE = BM * LOAD_TMA_K * sizeof(__nv_bfloat16);
@@ -52,7 +52,7 @@ struct config {
   static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
 
   // store pipe
-  static constexpr uint32_t STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
+  static constexpr uint32_t STORE_PIPE_DEPTH = 2;
   static constexpr uint32_t STORE_PIPE_OFFSET = LOAD_PIPE_OFFSET + (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE);
 
   static constexpr uint32_t STORE_STAGES = BN / STORE_TMA_K;
@@ -766,12 +766,14 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
 __host__
 int main() {
-  // config<LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE>
-  // benchmark<config<4, 2, 0, 0>, 12000, 8000>(1024, 1024, 1024);
-  // benchmark<config<4, 2, 0, 0>, 12000, 8000>(2048, 2048, 2048);
-  // benchmark<config<4, 2, 0, 0>, 12000, 8000>(4096, 4096, 4096);
-  benchmark<config<4, 2, 1, 4>, 3000, 2000>(8192, 8192, 8192);
-  // benchmark<config<4, 2, 1, 8>, 500, 333>(16384, 16384, 16384);
+  // config<TASK_MODE, GROUP_SIZE>
+  // benchmark<config<0, 0>, 12000, 8000>(1024, 1024, 1024);
+  // benchmark<config<0, 0>, 12000, 8000>(2048, 2048, 2048);
+  // benchmark<config<0, 0>, 12000, 8000>(4096, 4096, 4096);
+  // benchmark<config<1, 4>, 3000, 2000>(8192, 8192, 8192);
+  // benchmark<config<1, 8>, 500, 333>(16384, 16384, 16384);
+  // benchmark<config<0, 0>, 12000, 8000>(8192, 4096, 4096);
+  benchmark<config<1, 4>, 3000, 2000>(8192, 4096, 16384);
 }
 
 #else
@@ -813,10 +815,10 @@ __host__ void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_
 
 __host__
 void test_entrypoint(const at::Tensor& A, const at::Tensor& B, at::Tensor& D, uint32_t M, uint32_t N, uint32_t K) {
-  test<config<4, 2, 0, 0>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
-                           reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
-                           reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                           M, N, K, at::cuda::getCurrentCUDAStream());
+  test<config<1, 4>>(reinterpret_cast<__nv_bfloat16*>(A.data_ptr<at::BFloat16>()),
+                     reinterpret_cast<__nv_bfloat16*>(B.data_ptr<at::BFloat16>()),
+                     reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
+                     M, N, K, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
