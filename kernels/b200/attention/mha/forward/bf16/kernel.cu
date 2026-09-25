@@ -643,13 +643,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
             asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n"
                         :: "r"(k_mma_mbar_addr), "h"(k_cta_mask) : "memory");
 
-            // commit s mma
-            // cta 0 executes mbarrier arrive operation on cta 0 and cta 1 q mma mbarrier
-            const uint32_t q_mma_mbar_addr = q_tma_mbar_addr + 8;
-            constexpr uint16_t q_cta_mask = 0x0003;
-            asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n"
-                        :: "r"(q_mma_mbar_addr), "h"(q_cta_mask) : "memory");
-            
             // flip k tma phase when cycle through k pipe buffers
             k_buf_idx = (k_buf_idx + 1) % CONFIG::S::K_PIPE_DEPTH;
             if (k_buf_idx == 0) {
@@ -726,7 +719,17 @@ __global__ void kernel(const __grid_constant__ globals g) {
                       :: "r"(compute_mbar_addr), "h"(cta_mask) : "memory");
 
           // flip s drain phase
-          bitfield ^= (0x1 << 16); 
+          bitfield ^= (0x1 << 16);
+        }
+
+        // commit s mma
+        // cta 0 executes mbarrier arrive operation on cta 0 and cta 1 q mma mbarriers once every s tile of the task is issued
+        #pragma unroll
+        for (int iter_q = 0; iter_q < CONFIG::S::Q_MMA_PIPE_DEPTH; iter_q++) {
+          const uint32_t q_mma_mbar_addr = q_pipe_mbar_addr + q_pipe_mbar_offset + (iter_q * 16) + 8;
+          constexpr uint16_t q_cta_mask = 0x0003;
+          asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n"
+                      :: "r"(q_mma_mbar_addr), "h"(q_cta_mask) : "memory");
         }
 
         // flip task parity
@@ -1069,6 +1072,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // wait on s compute mbarrier
         const uint32_t compute_mbar_addr = s_pipe_mbar_addr;
         mbarrier_try_wait(compute_mbar_addr, bitfield & 0x1);
+
+        // guarantee all subsequent tcgen05.ld operations are ordered after all prior tcgen05.mma operations
+        asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
 
         if (cta_rank == 0) {
           // first p tile (diagonal)
@@ -1560,6 +1566,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
             const uint32_t p_mma_mbar_addr = p_pipe_mbar_addr + 8;
             mbarrier_try_wait(p_mma_mbar_addr, (bitfield >> 16) & 0x1);
 
+            // guarantee all subsequent tcgen05.st operations are ordered after all prior tcgen05.mma operations
+            asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
+
             // rmem -> tmem
             asm volatile("tcgen05.st.sync.aligned.32x32b.x64.b32 [%0], {%1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35, %36, %37, %38, %39, %40, %41, %42, %43, %44, %45, %46, %47, %48, %49, %50, %51, %52, %53, %54, %55, %56, %57, %58, %59, %60, %61, %62, %63, %64};\n"
                         :: "r"(p_pipe_addr),
@@ -1610,6 +1619,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
             // wait on p mma mbarrier
             const uint32_t p_mma_mbar_addr = p_pipe_mbar_addr + 16 + 8;
             mbarrier_try_wait(p_mma_mbar_addr, (bitfield >> 16) & 0x1);
+
+            // guarantee all subsequent tcgen05.st operations are ordered after all prior tcgen05.mma operations
+            asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
 
             // rmem -> smem
             uint32_t s_bf16[CONFIG::S::BN >> 2] = {0};
@@ -2287,6 +2299,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
             // wait on p mma mbarrier
             const uint32_t p_mma_mbar_addr = p_pipe_mbar_addr + 16 + 8;
             mbarrier_try_wait(p_mma_mbar_addr, (bitfield >> 16) & 0x1);
+
+            // guarantee all subsequent tcgen05.st operations are ordered after all prior tcgen05.mma operations
+            asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
 
             // rmem -> tmem
             const uint32_t p_pipe_offset = CONFIG::O::P_PIPE_BUFFER_WIDTH;
