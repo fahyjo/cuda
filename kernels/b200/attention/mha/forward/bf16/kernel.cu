@@ -98,7 +98,7 @@ struct config {
     static constexpr uint32_t O_PIPE_MBARS = O_PIPE_DEPTH * 2;
     static constexpr uint32_t O_PIPE_MBAR_OFFSET = V_PIPE_MBAR_OFFSET + (V_PIPE_MBARS * 8);
 
-    // internal correction/store warpgroup barriers
+    // internal store warpgroup barrier
     static constexpr uint32_t STORE_BARRIER = 13;
 
     // o store pipe
@@ -2720,9 +2720,9 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 #include <thread>
 #include "sampler.cuh"
 
-template<typename CONFIG>
+template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
 __host__ void benchmark(uint32_t T) {
-  std::cout << "Shape - T: " << T << ", d: " << CONFIG::D << std::endl;
+  std::cout << "Sequence Length: " << T << ", Head Dimension: " << CONFIG::D << std::endl;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -2805,13 +2805,9 @@ __host__ void benchmark(uint32_t T) {
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
-  // iters
-  constexpr size_t warmup_iters = 500;
-  constexpr size_t benchmark_iters = 100;
-
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < warmup_iters; i++) {
+  for (size_t i = 0; i < WARMUP_ITERS; i++) {
     size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
@@ -2820,7 +2816,7 @@ __host__ void benchmark(uint32_t T) {
 
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < benchmark_iters; i++) {
+  for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
     size_t idx = i % buf_count;
     CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
@@ -2851,10 +2847,10 @@ __host__ void benchmark(uint32_t T) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  const double runtime_ms = double(ms) / benchmark_iters;
+  const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = (uint64_t(2) * 2 * T * T * CONFIG::D);
+  const uint64_t flops = (uint64_t(4) * T * T * CONFIG::D) / 2;
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -2878,7 +2874,7 @@ __host__ void benchmark(uint32_t T) {
 
 __host__
 int main() {
-  benchmark<config<8.0f, 10>>(32768);
+  benchmark<config<8.0f, 10>, 500, 100>(32768);
 }
 
 #else
@@ -2887,22 +2883,22 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(__nv_bfloat16* Q, __nv_bfloat16* K, __nv_bfloat16* V, __nv_bfloat16* O, uint32_t T, cudaStream_t stream) {
+__host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_ptr, __nv_bfloat16* o_ptr, uint32_t T, cudaStream_t stream) {
   // prepare kernel inputs
   CUtensorMap q_tmap;
-  init_3d_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmap, Q, T, CONFIG::D);
+  init_3d_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmap, q_ptr, T, CONFIG::D);
 
   CUtensorMap k_tmap;
   constexpr uint32_t K_BOX_HEIGHT = CONFIG::S::BN >> 1;
-  init_3d_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmap, K, T, CONFIG::D);
+  init_3d_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmap, k_ptr, T, CONFIG::D);
 
   CUtensorMap v_tmap;
   constexpr uint32_t V_BOX_HEIGHT = CONFIG::O::BN >> 1;
   constexpr uint32_t V_BOX_TILES = 2;
-  init_3d_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, V_BOX_TILES>(&v_tmap, V, CONFIG::D, T);
+  init_3d_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, V_BOX_TILES>(&v_tmap, v_ptr, CONFIG::D, T);
 
   CUtensorMap o_tmap;
-  init_3d_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmap, O, T, CONFIG::D);
+  init_3d_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmap, o_ptr, T, CONFIG::D);
 
   globals g{q_tmap, k_tmap, v_tmap, o_tmap, T};
 
@@ -2925,7 +2921,7 @@ __host__ void test(__nv_bfloat16* Q, __nv_bfloat16* K, __nv_bfloat16* V, __nv_bf
 
 __host__
 void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O, uint32_t T) {
-  test<config<0.0f, 10>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+  test<config<8.0f, 10>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
                          reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
                          reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
                          reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
