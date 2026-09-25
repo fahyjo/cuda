@@ -206,13 +206,29 @@ std::pair<uint32_t, uint32_t> compute_task_coords_cta_swizzle(uint32_t task_id, 
   return {task_m, task_col};
 }
 
+template<uint32_t GROUP_SIZE>
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords_cta_swizzle_horizontal(uint32_t task_id, uint32_t task_grid_m, uint32_t task_grid_n) {
+  const uint32_t tasks_per_group = task_grid_n * GROUP_SIZE;
+  const uint32_t group_idx = task_id / tasks_per_group;
+  const uint32_t local_group_idx = task_id % tasks_per_group;
+  const uint32_t local_group_size = std::min(GROUP_SIZE, task_grid_m - (group_idx * GROUP_SIZE));
+  const uint32_t task_col = local_group_idx / local_group_size;
+  const uint32_t task_row = (group_idx * GROUP_SIZE) + (local_group_idx % local_group_size);
+  const uint32_t task_n = group_idx % 2 == 0 ? task_col : task_grid_n - 1 - task_col;
+  return {task_row, task_n};
+}
+
 template<typename CONFIG>
 __device__ __forceinline__
 std::pair<uint32_t, uint32_t> compute_task_coords(uint32_t task_id, uint32_t task_grid_m, uint32_t task_grid_n) {
   if constexpr (CONFIG::TASK_MODE == 0) {
     return compute_task_coords_raster_order(task_id, task_grid_n);
-  } else {
+  } else if constexpr (CONFIG::TASK_MODE == 1) {
     return compute_task_coords_cta_swizzle<CONFIG::GROUP_SIZE>(task_id, task_grid_m, task_grid_n);
+  } else {
+    static_assert(CONFIG::TASK_MODE == 2, "TASK_MODE must be 0 (raster), 1 (vertical cta swizzle) or 2 (horizontal cta swizzle)");
+    return compute_task_coords_cta_swizzle_horizontal<CONFIG::GROUP_SIZE>(task_id, task_grid_m, task_grid_n);
   }
 }
 
@@ -916,7 +932,9 @@ __host__
 int main() {
   // config<TASK_MODE, GROUP_SIZE>
   // benchmark<config<1, 4>, 12000, 8000>(8192, 4096, 4096);
-  benchmark<config<1, 4>, 3000, 2000>(8192, 4096, 16384);
+  // benchmark<config<1, 4>, 3000, 2000>(8192, 4096, 16384);
+  // benchmark<config<0, 0>, 6000, 4000>(16384, 4096, 4096);
+  benchmark<config<0, 0>, 1500, 1000>(16384, 4096, 16384);
 }
 
 #else

@@ -106,3 +106,5 @@ def test(T: int, d_model: int, K: int, mode: str):
 if __name__ == "__main__":
     test(8192, 4096, 4096, "Out")
     test(8192, 4096, 16384, "Down")
+    test(16384, 4096, 4096, "Out")
+    test(16384, 4096, 16384, "Down")
