@@ -12,7 +12,7 @@ static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 3;
 static constexpr uint32_t CLUSTER_SIZE = 2;
 static constexpr uint32_t NUM_CLUSTERS = 74;
 
-template<uint32_t _LOAD_PIPE_DEPTH, uint32_t _STORE_PIPE_DEPTH, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
+template<uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
   static constexpr uint32_t BM = 128;
@@ -34,10 +34,10 @@ struct config {
                                    | ((BM * 2) >> 4U << 24U); // M dim
 
   // load pipe
-  static constexpr uint32_t LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
+  static constexpr uint32_t LOAD_PIPE_DEPTH = 4;
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
 
-  static constexpr uint32_t LOAD_PIPE_MBARS = _LOAD_PIPE_DEPTH * 2;
+  static constexpr uint32_t LOAD_PIPE_MBARS = LOAD_PIPE_DEPTH * 2;
   static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = 0;
 
   static constexpr uint32_t A_PARTITION_SIZE = BM * LOAD_TMA_K * sizeof(__nv_bfloat16);
@@ -53,7 +53,7 @@ struct config {
   static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
 
   // store pipe
-  static constexpr uint32_t STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
+  static constexpr uint32_t STORE_PIPE_DEPTH = 2;
   static constexpr uint32_t STORE_PIPE_OFFSET = LOAD_PIPE_OFFSET + (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE);
 
   static constexpr uint32_t STORE_STAGES = (BN >> 1) / STORE_TMA_K;
@@ -871,7 +871,7 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = uint64_t(2) * 2 * T * d_mlp * d_model;
+  const uint64_t flops = uint64_t(4) * T * d_mlp * d_model;
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -896,15 +896,11 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
 
 __host__
 int main() {
-  // config<LOAD_PIPE_DEPTH, STORE_PIPE_DEPTH, TASK_MODE, GROUP_SIZE>
-
-  // square shapes
-  // benchmark<config<4, 2, 0, 0>, 6000, 4000>(4096, 4096, 4096);
-  // benchmark<config<4, 2, 1, 4>, 1500, 1000>(8192, 8192, 8192);
-  // benchmark<config<4, 2, 1, 8>, 250, 166>(16384, 16384, 16384);
-
-  // transformer shape
-  benchmark<config<4, 2, 1, 8>, 1500, 1000>(8192, 4096, 16384);
+  // config<TASK_MODE, GROUP_SIZE>
+  // benchmark<config<0, 0>, 6000, 4000>(4096, 4096, 4096);
+  // benchmark<config<1, 4>, 1500, 1000>(8192, 8192, 8192);
+  // benchmark<config<1, 8>, 250, 166>(16384, 16384, 16384);
+  benchmark<config<1, 8>, 750, 500>(16384, 4096, 16384);
 }
 
 #else
@@ -913,7 +909,7 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_bfloat16* Z,
+__host__ void test(__nv_bfloat16* x_ptr, __nv_bfloat16* wg_ptr, __nv_bfloat16* wu_ptr, __nv_bfloat16* z_ptr,
                    uint32_t T, uint32_t d_model, uint32_t d_mlp, float* row_scale_ptr, cudaStream_t stream) {
   // prepare kernel inputs
   CUtensorMap x_tmap;
@@ -922,12 +918,12 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_
   CUtensorMap z_tmap;
 
   constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
-  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, X, T, d_model);
-  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, WG, d_mlp, d_model);
-  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, WU, d_mlp, d_model);
-  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, Z, T, d_mlp);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, x_ptr, T, d_model);
+  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wg_tmap, wg_ptr, d_mlp, d_model);
+  init_3d_tensor_map<W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&wu_tmap, wu_ptr, d_mlp, d_model);
+  init_3d_tensor_map<CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, z_ptr, T, d_mlp);
 
-  globals g {x_tmap, wg_tmap, wu_tmap, z_tmap, T, d_model, d_mlp, row_scale_ptr};
+  globals g{x_tmap, wg_tmap, wu_tmap, z_tmap, T, d_model, d_mlp, row_scale_ptr};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -949,13 +945,13 @@ __host__ void test(__nv_bfloat16* X, __nv_bfloat16* WG, __nv_bfloat16* WU, __nv_
 __host__
 void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z,
                      uint32_t T, uint32_t d_model, uint32_t d_mlp, const at::Tensor& row_scale_ptr) {
-  test<config<4, 2, 1, 8>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-                           reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
-                           reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
-                           reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
-                           T, d_model, d_mlp,
-                           row_scale_ptr.data_ptr<float>(),
-                           at::cuda::getCurrentCUDAStream());
+  test<config<1, 8>>(reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
+                     reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
+                     reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
+                     reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
+                     T, d_model, d_mlp,
+                     row_scale_ptr.data_ptr<float>(),
+                     at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
