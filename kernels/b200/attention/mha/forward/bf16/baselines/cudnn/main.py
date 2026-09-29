@@ -1,11 +1,13 @@
 import modal
 import subprocess
 import sys
+from pathlib import Path
 
 REMOTE_DIR = "/code"
 REPO_ROOT = (subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True,
             ).stdout.strip()
             if modal.is_local() else REMOTE_DIR)
+SHARED_DIR = Path(__file__).resolve().parents[2] if modal.is_local() else Path(REMOTE_DIR)
 
 
 bench_image = (
@@ -23,11 +25,11 @@ test_image = (
   .uv_pip_install("nvidia-cudnn-cu13==9.26.0.51", "nvidia-cudnn-frontend==1.29.0")
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
-  .add_local_file("test.py", f"{REMOTE_DIR}/test.py")
+  .add_local_file(f"{SHARED_DIR}/test.py", f"{REMOTE_DIR}/test.py")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
   .add_local_dir(f"{REPO_ROOT}/testing", f"{REMOTE_DIR}/testing")
 )
-app = modal.App(name="cudnn-b200-bf16-mha")
+app = modal.App(name="b200-bf16-mha-cudnn")
 
 
 def run_kernel(args):

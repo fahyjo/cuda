@@ -10,6 +10,8 @@
 namespace cudnn = cudnn_frontend;
 namespace util = bench::util;
 
+static constexpr uint32_t HEAD_DIM = 128;
+
 struct CudnnSDPA {
   cudnn::graph::Graph g;
   cudnnHandle_t handle;
@@ -18,27 +20,28 @@ struct CudnnSDPA {
 
   __host__
   void init(std::vector<__nv_bfloat16*> q_ptrs, std::vector<__nv_bfloat16*> k_ptrs, std::vector<__nv_bfloat16*> v_ptrs, std::vector<__nv_bfloat16*> o_ptrs,
-            uint32_t B, uint32_t T, uint32_t h, uint32_t hd, size_t buf_count, cudaStream_t stream) {
+            uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, size_t buf_count, cudaStream_t stream) {
+    const uint32_t h = d_model / HEAD_DIM;
+    const uint32_t h_kv = d_kv / HEAD_DIM;
+
     // build graph
     g.set_io_data_type(cudnn::DataType_t::BFLOAT16)
      .set_intermediate_data_type(cudnn::DataType_t::FLOAT)
      .set_compute_data_type(cudnn::DataType_t::FLOAT);
 
     // build inputs
-    const int64_t stride_b = int64_t(h) * T * hd;
-    const int64_t stride_t = int64_t(h) * hd;
     auto Q = g.tensor(cudnn::graph::Tensor_attributes()
               .set_name("Q")
-              .set_dim({B, h, T, hd})
-              .set_stride({stride_b, hd, stride_t, 1}));
+              .set_dim({B, h, T, HEAD_DIM})
+              .set_stride({int64_t(T) * d_model, HEAD_DIM, d_model, 1}));
     auto K = g.tensor(cudnn::graph::Tensor_attributes()
               .set_name("K")
-              .set_dim({B, h, T, hd})
-              .set_stride({stride_b, hd, stride_t, 1}));
+              .set_dim({B, h_kv, T, HEAD_DIM})
+              .set_stride({int64_t(T) * d_kv, HEAD_DIM, d_kv, 1}));
     auto V = g.tensor(cudnn::graph::Tensor_attributes()
               .set_name("V")
-              .set_dim({B, h, T, hd})
-              .set_stride({stride_b, hd, stride_t, 1}));
+              .set_dim({B, h_kv, T, HEAD_DIM})
+              .set_stride({int64_t(T) * d_kv, HEAD_DIM, d_kv, 1}));
     Q->set_uid(1);
     K->set_uid(2);
     V->set_uid(3);
@@ -49,9 +52,9 @@ struct CudnnSDPA {
                   .set_generate_stats(false)
                   .set_diagonal_alignment(cudnn::DiagonalAlignment_t::TOP_LEFT)
                   .set_diagonal_band_right_bound(0)
-                  .set_attn_scale(1.0f / std::sqrt((float)hd));
+                  .set_attn_scale(1.0f / std::sqrt((float)HEAD_DIM));
     auto [O, stats] = g.sdpa(Q, K, V, opts);
-    O->set_output(true).set_dim({B, h, T, hd}).set_stride({stride_b, hd, stride_t, 1});
+    O->set_output(true).set_dim({B, h, T, HEAD_DIM}).set_stride({int64_t(T) * d_model, HEAD_DIM, d_model, 1});
     O->set_uid(4);
 
     // build graph
@@ -96,16 +99,21 @@ struct CudnnSDPA {
 #include <thread>
 #include "sampler.cuh"
 
-__host__
-void benchmark(uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
-  std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Heads: " << h << ", Head Dim: " << hd << std::endl;
+template<uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
+__host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
+  const uint32_t h = d_model / HEAD_DIM;
+  const uint32_t h_kv = d_kv / HEAD_DIM;
+  std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", Head Dimension: " << HEAD_DIM
+            << ", Q Heads: " << h << ", KV Heads: " << h_kv  << std::endl;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = size_t(4) * B * T * h * hd * sizeof(__nv_bfloat16);
+  const size_t size_qo = size_t(B) * T * d_model;
+  const size_t size_kv = size_t(B) * T * d_kv;
+  const size_t cache_footprint = (2 * size_qo + 2 * size_kv) * sizeof(__nv_bfloat16);
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
@@ -115,22 +123,21 @@ void benchmark(uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
   std::vector<__nv_bfloat16*> v_ptrs(buf_count);
   std::vector<__nv_bfloat16*> o_ptrs(buf_count);
 
-  const size_t size = size_t(B) * T * h * hd;
   for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaMalloc(&q_ptrs[i], size * sizeof(__nv_bfloat16)));
-    CHECK_CUDA(cudaMalloc(&k_ptrs[i], size * sizeof(__nv_bfloat16)));
-    CHECK_CUDA(cudaMalloc(&v_ptrs[i], size * sizeof(__nv_bfloat16)));
-    CHECK_CUDA(cudaMalloc(&o_ptrs[i], size * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&q_ptrs[i], size_qo * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&k_ptrs[i], size_kv * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&v_ptrs[i], size_kv * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&o_ptrs[i], size_qo * sizeof(__nv_bfloat16)));
   }
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
   for (size_t i = 0; i < buf_count; i++) {
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(q_ptrs[i], size, seed + i * 100, -1.0f, 1.0f);
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(k_ptrs[i], size, seed + i * 100 + 1, -1.0f, 1.0f);
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(v_ptrs[i], size, seed + i * 100 + 2, -1.0f, 1.0f);
-    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(o_ptrs[i], size, 0.0f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(q_ptrs[i], size_qo, seed + i * 100, -1.0f, 1.0f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(k_ptrs[i], size_kv, seed + i * 100 + 1, -1.0f, 1.0f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(v_ptrs[i], size_kv, seed + i * 100 + 2, -1.0f, 1.0f);
+    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(o_ptrs[i], size_qo, 0.0f);
   }
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
@@ -152,11 +159,7 @@ void benchmark(uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
 
   // init sdpa
   CudnnSDPA sdpa;
-  sdpa.init(q_ptrs, k_ptrs, v_ptrs, o_ptrs, B, T, h, hd, buf_count, stream);
-
-  // iters
-  constexpr size_t warmup_iters = 500;
-  constexpr size_t benchmark_iters = 100;
+  sdpa.init(q_ptrs, k_ptrs, v_ptrs, o_ptrs, B, T, d_model, d_kv, buf_count, stream);
 
   // eager launch every variant pack before graph capture
   for (size_t i = 0; i < buf_count; i++) {
@@ -166,7 +169,7 @@ void benchmark(uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
 
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < warmup_iters; i++) {
+  for (size_t i = 0; i < WARMUP_ITERS; i++) {
     size_t idx = i % buf_count;
     sdpa.launch(idx);
   }
@@ -175,7 +178,7 @@ void benchmark(uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
 
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
-  for (size_t i = 0; i < benchmark_iters; i++) {
+  for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
     size_t idx = i % buf_count;
     sdpa.launch(idx);
   }
@@ -206,10 +209,10 @@ void benchmark(uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
   float ms = 0;
   CHECK_CUDA(cudaEventElapsedTime(&ms, start, stop));
 
-  const double runtime_ms = double(ms) / benchmark_iters;
+  const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = (uint64_t(2) * B * h * T * (T + 1) * hd);
+  const uint64_t flops = uint64_t(B) * h * ((uint64_t(4) * T * T * HEAD_DIM) / 2);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -234,7 +237,7 @@ void benchmark(uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
 
 __host__
 int main() {
-  benchmark(1, 32768, 32, 128);
+  benchmark<12000, 8000>(2, 8192, 4096, 1024);
 }
 
 #else
@@ -243,11 +246,11 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 __host__
-void test(__nv_bfloat16* Q, __nv_bfloat16* K, __nv_bfloat16* V, __nv_bfloat16* O,
-          uint32_t B, uint32_t T, uint32_t h, uint32_t hd, cudaStream_t stream) {
+void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_ptr, __nv_bfloat16* o_ptr,
+          uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, cudaStream_t stream) {
   // init sdpa
   CudnnSDPA sdpa;
-  sdpa.init({Q}, {K}, {V}, {O}, B, T, h, hd, 1, stream);
+  sdpa.init({q_ptr}, {k_ptr}, {v_ptr}, {o_ptr}, B, T, d_model, d_kv, 1, stream);
 
   // launch kernel
   sdpa.launch(0);
@@ -260,19 +263,19 @@ void test(__nv_bfloat16* Q, __nv_bfloat16* K, __nv_bfloat16* V, __nv_bfloat16* O
 
 __host__
 void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
-                     uint32_t B, uint32_t T, uint32_t h, uint32_t hd) {
+                     uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
   test(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-       B, T, h, hd,
+       B, T, d_model, d_kv,
        at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
         pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"),
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("h"), pybind11::arg("hd"));
+        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"));
 }
 
 #endif
