@@ -290,6 +290,37 @@ void mul2(float &d0, float &d1, float a0, float a1, const float b0, const float 
 }
 
 __device__ __forceinline__
+void fma2(float &d0, float &d1, float a0, float a1, const float b0, const float b1, const float c0, const float c1) {
+  asm(
+    "{\n\t"
+    ".reg .b64 a, b, c, d;\n\t"
+    "mov.b64 a, {%2, %3};\n\t"
+    "mov.b64 b, {%4, %5};\n\t"
+    "mov.b64 c, {%6, %7};\n\t"
+    "fma.rn.ftz.f32x2 d, a, b, c;\n\t"
+    "mov.b64 {%0, %1}, d;\n\t"
+    "}"
+    : "=f"(d0), "=f"(d1)
+    : "f"(a0), "f"(a1), "f"(b0), "f"(b1), "f"(c0), "f"(c1)
+  );
+}
+
+__device__ __forceinline__
+void add2(float &d0, float &d1, float a0, float a1, const float b0, const float b1) {
+  asm(
+    "{\n\t"
+    ".reg .b64 a, b, d;\n\t"
+    "mov.b64 a, {%2, %3};\n\t"
+    "mov.b64 b, {%4, %5};\n\t"
+    "add.rn.ftz.f32x2 d, a, b;\n\t"
+    "mov.b64 {%0, %1}, d;\n\t"
+    "}"
+    : "=f"(d0), "=f"(d1)
+    : "f"(a0), "f"(a1), "f"(b0), "f"(b1)
+  );
+}
+
+__device__ __forceinline__
 float ex2_mufu(float x) {
   float y;
   asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
@@ -1015,32 +1046,41 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // arrive on warp softmax-correction payload full barrier
           asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "n"(2 * WARP_SIZE) : "memory");
 
+          // scale and shift exponents two at a time
+          #pragma unroll
+          for (int i = 0; i < CONFIG::S::BN >> 1; i += 2) {
+            fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+          }
+
           // exponentiate via mufu
           #pragma unroll
           for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::MUFU; i++) {
-            s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+            s[i] = ex2_mufu(s[i]);
           }
 
           // exponentiate via polynomial approximation
           #pragma unroll
           for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::POLYNOMIAL; i++) {
-            s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i]
-              = ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i], -max));
+            s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i] = ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i]);
           }
 
           // compute row sum
-          float l0 = s[0] + s[4];
-          float l1 = s[1] + s[5];
-          float l2 = s[2] + s[6];
-          float l3 = s[3] + s[7];
+          float l0, l1, l2, l3, l4, l5, l6, l7;
+          add2(l0, l1, s[0], s[1], s[8], s[9]);
+          add2(l2, l3, s[2], s[3], s[10], s[11]);
+          add2(l4, l5, s[4], s[5], s[12], s[13]);
+          add2(l6, l7, s[6], s[7], s[14], s[15]);
           #pragma unroll
-          for (int i = 8; i < CONFIG::S::BN >> 1; i += 4) {
-            l0 += s[i];
-            l1 += s[i + 1];
-            l2 += s[i + 2];
-            l3 += s[i + 3];
+          for (int i = 16; i < CONFIG::S::BN >> 1; i += 8) {
+            add2(l0, l1, l0, l1, s[i], s[i + 1]);
+            add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+            add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+            add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
           }
-          const float new_l = l0 + l1 + l2 + l3;
+          add2(l0, l1, l0, l1, l4, l5);
+          add2(l2, l3, l2, l3, l6, l7);
+          add2(l0, l1, l0, l1, l2, l3);
+          const float new_l = l0 + l1;
 
           // update l
           l = __fmaf_rn(l, rescale_factor, new_l);
@@ -1185,17 +1225,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 3; i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i] =
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i]);
               }
 
               // apply causal mask
@@ -1207,18 +1253,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
 
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < CONFIG::S::BN >> 3; i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < CONFIG::S::BN >> 3; i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
@@ -1299,17 +1349,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + i] =
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + i]);
               }
 
               // apply causal mask
@@ -1321,18 +1377,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
 
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < CONFIG::S::BN >> 2; i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < CONFIG::S::BN >> 2; i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
@@ -1423,17 +1483,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < (CONFIG::S::BN >> 2) + (CONFIG::S::BN >> 3); i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL + CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i] =
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i]);
               }
 
               // apply causal mask
@@ -1445,18 +1511,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
 
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < (CONFIG::S::BN >> 2) + (CONFIG::S::BN >> 3); i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < (CONFIG::S::BN >> 2) + (CONFIG::S::BN >> 3); i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
@@ -1555,17 +1625,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 1; i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i] =
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i]);
               }
 
               // apply causal mask
@@ -1577,18 +1653,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
               
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < CONFIG::S::BN >> 1; i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < CONFIG::S::BN >> 1; i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
@@ -1775,32 +1855,42 @@ __global__ void kernel(const __grid_constant__ globals g) {
             // arrive on warp softmax-correction payload full barrier
             asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+            // scale and shift exponents two at a time
+            #pragma unroll
+            for (int i = 0; i < CONFIG::S::BN >> 1; i += 2) {
+              fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+            }
+
             // exponentiate via mufu
             #pragma unroll
             for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::MUFU; i++) {
-              s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+              s[i] = ex2_mufu(s[i]);
             }
 
             // exponentiate via polynomial approximation
             #pragma unroll
             for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::POLYNOMIAL; i++) {
               s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i] =
-                ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i], -max));
+                ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i]);
             }
 
             // compute row sum
-            float l0 = s[0] + s[4];
-            float l1 = s[1] + s[5];
-            float l2 = s[2] + s[6];
-            float l3 = s[3] + s[7];
+            float l0, l1, l2, l3, l4, l5, l6, l7;
+            add2(l0, l1, s[0], s[1], s[8], s[9]);
+            add2(l2, l3, s[2], s[3], s[10], s[11]);
+            add2(l4, l5, s[4], s[5], s[12], s[13]);
+            add2(l6, l7, s[6], s[7], s[14], s[15]);
             #pragma unroll
-            for (int i = 8; i < CONFIG::S::BN >> 1; i += 4) {
-              l0 += s[i];
-              l1 += s[i + 1];
-              l2 += s[i + 2];
-              l3 += s[i + 3];
+            for (int i = 16; i < CONFIG::S::BN >> 1; i += 8) {
+              add2(l0, l1, l0, l1, s[i], s[i + 1]);
+              add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+              add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+              add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
             }
-            const float new_l = l0 + l1 + l2 + l3;
+            add2(l0, l1, l0, l1, l4, l5);
+            add2(l2, l3, l2, l3, l6, l7);
+            add2(l0, l1, l0, l1, l2, l3);
+            const float new_l = l0 + l1;
 
             // update l
             l = __fmaf_rn(l, rescale_factor, new_l);
@@ -1922,17 +2012,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 3; i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i] =
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i]);
               }
 
               // apply causal mask
@@ -1944,18 +2040,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
 
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < CONFIG::S::BN >> 3; i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < CONFIG::S::BN >> 3; i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
@@ -2035,17 +2135,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + i] = 
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + i]);
               }
 
               // apply causal mask
@@ -2057,18 +2163,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
 
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < CONFIG::S::BN >> 2; i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < CONFIG::S::BN >> 2; i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
@@ -2158,17 +2268,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < (CONFIG::S::BN >> 2) + (CONFIG::S::BN >> 3); i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL + CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i] =
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + i]);
               }
 
               // apply causal mask
@@ -2180,18 +2296,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
 
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < (CONFIG::S::BN >> 2) + (CONFIG::S::BN >> 3); i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < (CONFIG::S::BN >> 2) + (CONFIG::S::BN >> 3); i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
@@ -2289,17 +2409,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
               // arrive on warp softmax-correction payload full barrier
               asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(correction_payload_full_barrier), "r"(2 * WARP_SIZE) : "memory");
 
+              // scale and shift exponents two at a time
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 1; i += 2) {
+                fma2(s[i], s[i + 1], s[i], s[i + 1], CONFIG::SOFTMAX::LAMBDA, CONFIG::SOFTMAX::LAMBDA, -max, -max);
+              }
+
               // exponentiate via mufu
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::MUFU; i++) {
-                s[i] = ex2_mufu(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[i], -max));
+                s[i] = ex2_mufu(s[i]);
               }
 
               // exponentiate via polynomial approximation
               #pragma unroll
               for (int i = 0; i < CONFIG::SOFTMAX::COUNTS::FULL::POLYNOMIAL; i++) {
                 s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i] =
-                  ex2_polynomial(__fmaf_rn(CONFIG::SOFTMAX::LAMBDA, s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i], -max));
+                  ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + i]);
               }
 
               // apply causal mask
@@ -2311,18 +2437,22 @@ __global__ void kernel(const __grid_constant__ globals g) {
               }
 
               // compute row sum
-              float l0 = s[0] + s[4];
-              float l1 = s[1] + s[5];
-              float l2 = s[2] + s[6];
-              float l3 = s[3] + s[7];
+              float l0, l1, l2, l3, l4, l5, l6, l7;
+              add2(l0, l1, s[0], s[1], s[8], s[9]);
+              add2(l2, l3, s[2], s[3], s[10], s[11]);
+              add2(l4, l5, s[4], s[5], s[12], s[13]);
+              add2(l6, l7, s[6], s[7], s[14], s[15]);
               #pragma unroll
-              for (int i = 8; i < CONFIG::S::BN >> 1; i += 4) {
-                l0 += s[i];
-                l1 += s[i + 1];
-                l2 += s[i + 2];
-                l3 += s[i + 3];
+              for (int i = 16; i < CONFIG::S::BN >> 1; i += 8) {
+                add2(l0, l1, l0, l1, s[i], s[i + 1]);
+                add2(l2, l3, l2, l3, s[i + 2], s[i + 3]);
+                add2(l4, l5, l4, l5, s[i + 4], s[i + 5]);
+                add2(l6, l7, l6, l7, s[i + 6], s[i + 7]);
               }
-              const float new_l = l0 + l1 + l2 + l3;
+              add2(l0, l1, l0, l1, l4, l5);
+              add2(l2, l3, l2, l3, l6, l7);
+              add2(l0, l1, l0, l1, l2, l3);
+              const float new_l = l0 + l1;
 
               // update l
               l = __fmaf_rn(l, rescale_factor, new_l);
