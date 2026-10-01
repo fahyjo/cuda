@@ -237,7 +237,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
 
 __host__
 int main() {
-  benchmark<12000, 8000>(2, 8192, 4096, 1024);
+  benchmark<3000, 1500>(2, 8192, 4096, 1024);
 }
 
 #else
