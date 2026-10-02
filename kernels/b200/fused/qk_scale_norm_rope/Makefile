@@ -16,7 +16,7 @@ SRC := kernel.cu
 
 NVCC := nvcc
 PYTHON := python3
-APP_NAME := b200-bf16-gemm-double
+APP_NAME := b200-qkv-scale-norm-rope
 
 NVCCFLAGS += --std=c++20 -O3 --use_fast_math
 NVCCFLAGS += --expt-extended-lambda --expt-relaxed-constexpr
