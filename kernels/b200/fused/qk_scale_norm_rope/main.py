@@ -9,7 +9,7 @@ REPO_ROOT = (subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True,
             ).stdout.strip()
             if modal.is_local() else REMOTE_DIR)
 SHARED_DIR = Path(__file__).resolve().parent
-APP_NAME = os.environ.get("APP_NAME", "b200-bf16-gemm")
+APP_NAME = os.environ.get("APP_NAME", "b200-qkv-scale-norm-rope")
 
 
 bench_image = (
