@@ -104,7 +104,7 @@ struct config {
     static constexpr uint32_t O_PIPE_MBAR_OFFSET = V_PIPE_MBAR_OFFSET + (V_PIPE_MBARS * 8);
 
     // internal store warpgroup barrier
-    static constexpr uint32_t STORE_BARRIER = 13;
+    static constexpr uint32_t STORE_BARRIER = 10;
 
     // o store pipe
     static constexpr uint32_t STORE_PIPE_DEPTH = 2;
@@ -159,8 +159,8 @@ struct config {
     static constexpr uint32_t SOFTMAX_PAYLOAD_PIPE_OFFSET = O::STORE_PIPE_OFFSET + (O::STORE_PIPE_DEPTH * O::STORE_PIPE_BUFFER_SIZE);
 
     // softmax - softmax warpgroup barrier
-    static constexpr uint32_t SOFTMAX_PAYLOAD_A_BARRIER = 3;
-    static constexpr uint32_t SOFTMAX_PAYLOAD_B_BARRIER = 10;
+    static constexpr uint32_t SOFTMAX_PAYLOAD_A_BARRIER = 2;
+    static constexpr uint32_t SOFTMAX_PAYLOAD_B_BARRIER = 3;
 
     // correction payload pipe (payload = [rescale_factor])
     static constexpr uint32_t CORRECTION_PAYLOAD_PIPE_DEPTH = O::BM;
