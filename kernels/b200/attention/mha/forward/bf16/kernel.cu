@@ -1262,6 +1262,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
 
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
+              }
+
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
               float m1 = max3(s[1], s[5], -INFINITY);
@@ -1325,10 +1334,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + i > diagonal) {
+                if (i >= CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU && s[i] == 0x1p-100f) {
                   s[i] = 0.0f;
                 }
               }
@@ -1387,6 +1396,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
               if (elect_thread()) {
                 const uint32_t drain_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
+              }
+
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
               }
 
               // compute row max
@@ -1452,10 +1470,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + (CONFIG::S::BN >> 2) + i > diagonal) {
+                if ((CONFIG::S::BN >> 2) + i >= CONFIG::SOFTMAX::COUNTS::HALF::MUFU && s[(CONFIG::S::BN >> 2) + i] == 0x1p-100f) {
                   s[(CONFIG::S::BN >> 2) + i] = 0.0f;
                 }
               }
@@ -1532,6 +1550,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
 
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
+              }
+
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
               float m1 = max3(s[1], s[5], -INFINITY);
@@ -1597,10 +1624,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL + CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + (CONFIG::S::BN >> 1) + i > diagonal) {
+                if ((CONFIG::S::BN >> 1) + i >= CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU && s[(CONFIG::S::BN >> 1) + i] == 0x1p-100f) {
                   s[(CONFIG::S::BN >> 1) + i] = 0.0f;
                 }
               }
@@ -1685,6 +1712,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
 
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
+              }
+
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
               float m1 = max3(s[1], s[5], -INFINITY);
@@ -1748,10 +1784,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + CONFIG::SOFTMAX::COUNTS::FULL::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + (CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i > diagonal) {
+                if ((CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i >= CONFIG::SOFTMAX::COUNTS::FULL::MUFU && s[(CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i] == 0x1p-100f) {
                   s[(CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i] = 0.0f;
                 }
               }
@@ -2109,6 +2145,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
 
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
+              }
+
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
               float m1 = max3(s[1], s[5], -INFINITY);
@@ -2172,10 +2217,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + i > diagonal) {
+                if (i >= CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU && s[i] == 0x1p-100f) {
                   s[i] = 0.0f;
                 }
               }
@@ -2234,6 +2279,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
               if (elect_thread()) {
                 const uint32_t drain_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
+              }
+
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
               }
 
               // compute row max
@@ -2299,10 +2353,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + (CONFIG::S::BN >> 2) + i > diagonal) {
+                if ((CONFIG::S::BN >> 2) + i >= CONFIG::SOFTMAX::COUNTS::HALF::MUFU && s[(CONFIG::S::BN >> 2) + i] == 0x1p-100f) {
                   s[(CONFIG::S::BN >> 2) + i] = 0.0f;
                 }
               }
@@ -2379,6 +2433,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
 
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
+              }
+
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
               float m1 = max3(s[1], s[5], -INFINITY);
@@ -2444,10 +2507,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU + CONFIG::SOFTMAX::COUNTS::HALF::POLYNOMIAL + CONFIG::SOFTMAX::COUNTS::QUARTER::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + (CONFIG::S::BN >> 1) + i > diagonal) {
+                if ((CONFIG::S::BN >> 1) + i >= CONFIG::SOFTMAX::COUNTS::HALF::MUFU + CONFIG::SOFTMAX::COUNTS::QUARTER::MUFU && s[(CONFIG::S::BN >> 1) + i] == 0x1p-100f) {
                   s[(CONFIG::S::BN >> 1) + i] = 0.0f;
                 }
               }
@@ -2532,6 +2595,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
 
+              // apply causal mask
+              constexpr uint32_t mask_start = (sizeof(s) / sizeof(s[0])) - (CONFIG::S::BN >> 2);
+              #pragma unroll
+              for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
+                if (offset_n + mask_start + i > diagonal) {
+                  s[mask_start + i] = -INFINITY;
+                }
+              }
+
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
               float m1 = max3(s[1], s[5], -INFINITY);
@@ -2595,10 +2667,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
                   ex2_polynomial(s[CONFIG::SOFTMAX::COUNTS::FULL::MUFU + CONFIG::SOFTMAX::COUNTS::FULL::POLYNOMIAL - 1]);
               }
 
-              // apply causal mask
+              // re-apply causal mask after the exps: the polynomial path floors -inf to -100 and returns exactly 2^-100, not 0
               #pragma unroll
               for (int i = 0; i < CONFIG::S::BN >> 2; i++) {
-                if (offset_n + (CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i > diagonal) {
+                if ((CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i >= CONFIG::SOFTMAX::COUNTS::FULL::MUFU && s[(CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i] == 0x1p-100f) {
                   s[(CONFIG::S::BN >> 1) + (CONFIG::S::BN >> 2) + i] = 0.0f;
                 }
               }
