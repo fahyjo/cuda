@@ -394,13 +394,6 @@ void ex2_polynomial2(float &y0, float &y1, float x0, float x1) {
 }
 
 __device__ __forceinline__
-void block_break(uint32_t v) {
-  while (__builtin_expect(v == 0xFFFFFFFFU, false)) {
-    asm volatile("nanosleep.u32 1000;");
-  }
-}
-
-__device__ __forceinline__
 uint64_t encode_desc(uint64_t desc) {
   return (desc & 0x3FFFFULL) >> 4ULL;
 }
@@ -1269,8 +1262,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
 
-              block_break(bitfield);
-
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
               float m1 = max3(s[1], s[5], -INFINITY);
@@ -1397,8 +1388,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 const uint32_t drain_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
-
-              block_break(bitfield);
 
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
@@ -1542,8 +1531,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 const uint32_t drain_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
-
-              block_break(bitfield);
 
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
@@ -1697,8 +1684,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
                 const uint32_t drain_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
                 asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(drain_mbar_addr) : "memory");
               }
-
-              block_break(bitfield);
 
               // compute row max
               float m0 = max3(s[0], s[4], -INFINITY);
@@ -1984,8 +1969,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
               nv_bfloat162 packed = __float22bfloat162_rn({s[i*2], s[i*2+1]});
               s_bf16[i] = *reinterpret_cast<uint32_t*>(&packed);
             }
-
-            block_break(bitfield);
 
             // wait on p mma mbarrier
             const uint32_t p_mma_mbar_addr = p_pipe_mbar_addr + 8;
