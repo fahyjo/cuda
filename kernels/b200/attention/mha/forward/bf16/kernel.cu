@@ -12,14 +12,14 @@ static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 4;
 static constexpr uint32_t CLUSTER_SIZE = 2;
 static constexpr uint32_t NUM_CLUSTERS = 74;
 
-template<float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT>
+template<float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP>
 struct config {
   // head dim
   static constexpr uint32_t D = 128;
 
   // gqa config
   static constexpr uint32_t GQA_RATIO = 4;
-  static constexpr uint32_t HEADS_PER_GROUP = 32;
+  static constexpr uint32_t HEADS_PER_GROUP = _HEADS_PER_GROUP;
 
   // tma swizzle dims
   static constexpr uint32_t LOAD_TMA_K = 64;
@@ -3275,7 +3275,9 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
 
 __host__
 int main() {
-  benchmark<config<8.0f, 10>, 3000, 1500>(2, 8192, 4096, 1024);
+  benchmark<config<8.0f, 10, 32>, 3000, 1500>(2, 8192, 4096, 1024);
+  // benchmark<config<8.0f, 10, 32>, 790, 395>(2, 16384, 4096, 1024);
+  // benchmark<config<8.0f, 10, 16>, 192, 96>(2, 32768, 4096, 1024);
 }
 
 #else
@@ -3326,12 +3328,12 @@ __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_
 __host__
 void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
-  test<config<8.0f, 10>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
-                         reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
-                         reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
-                         reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-                         B, T, d_model, d_kv,
-                         at::cuda::getCurrentCUDAStream());
+  test<config<8.0f, 10, 32>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+                             B, T, d_model, d_kv,
+                             at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
