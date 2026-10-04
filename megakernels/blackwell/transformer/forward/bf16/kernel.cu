@@ -3,18 +3,16 @@
 #include <iostream>
 #include "common.cuh"
 #include "macros.cuh"
-#include "tasks/out_down_residual_norm.cuh"
-#include "tasks/gate_up_scale_swiglu.cuh"
+#include "tasks/mha.cuh"
 #include "util.cuh"
 
-namespace down = tasks::out_down_residual_norm;
-namespace gate = tasks::gate_up_scale_swiglu;
+namespace mha = tasks::mha;
 namespace util = bench::util;
 
-template<uint32_t _LOAD_PIPE_DEPTH, uint32_t _STORE_PIPE_DEPTH, uint32_t _GATE_TASK_MODE, uint32_t _GATE_GROUP_SIZE, uint32_t _DOWN_TASK_MODE, uint32_t _DOWN_GROUP_SIZE>
+template<float _MHA_RESCALE_THRESHOLD, uint32_t _MHA_APPROX_PERCENT, uint32_t _MHA_HEADS_PER_GROUP>
 struct config {
   // load pipe
-  static constexpr uint32_t LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
+  static constexpr uint32_t LOAD_PIPE_DEPTH = 4;
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
   static constexpr uint32_t LOAD_PIPE_SIZE = 196608;
 
@@ -22,7 +20,7 @@ struct config {
   static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = 0;
 
   // store pipe
-  static constexpr uint32_t STORE_PIPE_DEPTH = _STORE_PIPE_DEPTH;
+  static constexpr uint32_t STORE_PIPE_DEPTH = 2;
   static constexpr uint32_t STORE_PIPE_OFFSET = LOAD_PIPE_OFFSET + LOAD_PIPE_SIZE;
   static constexpr uint32_t STORE_PIPE_SIZE = 32768;
 
@@ -32,46 +30,53 @@ struct config {
   static constexpr uint32_t COMPUTE_PIPE_MBARS = COMPUTE_PIPE_DEPTH * 2;
   static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
 
-  // tmem dealloc
+  // tmem config
   static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
   static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
-
-  // smem section offsets
-  static constexpr uint32_t DOWN_SMEM_OFFSET = STORE_PIPE_OFFSET + STORE_PIPE_SIZE;
+  static constexpr uint32_t TMEM_COLS = 512;
 
   // mbarrier section offsets
-  static constexpr uint32_t GATE_MBAR_OFFSET = TMEM_DEALLOC_MBAR_OFFSET + (TMEM_DEALLOC_MBARS * 8);
-  static constexpr uint32_t DOWN_MBAR_OFFSET = GATE_MBAR_OFFSET + (2 * 8);
+  static constexpr uint32_t MHA_MBAR_OFFSET = TMEM_DEALLOC_MBAR_OFFSET + (TMEM_DEALLOC_MBARS * 8);
 
   // global barriers
   static constexpr uint32_t STORE_PIPE_HANDOFF_BARRIER = 14;
   static constexpr uint32_t TMEM_DEALLOC_BARRIER = 15;
 
-  // tmem config
-  static constexpr uint32_t TMEM_COLS = 512;
-
   // task configs
-  using GATE = gate::config<LOAD_PIPE_DEPTH, LOAD_PIPE_OFFSET, LOAD_PIPE_MBARS, LOAD_PIPE_MBAR_OFFSET, STORE_PIPE_DEPTH, STORE_PIPE_OFFSET, GATE_MBAR_OFFSET, _GATE_TASK_MODE, _GATE_GROUP_SIZE>;
-  using DOWN = down::config<LOAD_PIPE_DEPTH, LOAD_PIPE_OFFSET, LOAD_PIPE_MBARS, LOAD_PIPE_MBAR_OFFSET, STORE_PIPE_DEPTH, STORE_PIPE_OFFSET, COMPUTE_PIPE_DEPTH, COMPUTE_PIPE_MBARS, COMPUTE_PIPE_MBAR_OFFSET, DOWN_MBAR_OFFSET, DOWN_SMEM_OFFSET, _DOWN_TASK_MODE, _DOWN_GROUP_SIZE>;
+  using MHA = mha::config<MHA_MBAR_OFFSET, _MHA_RESCALE_THRESHOLD, _MHA_APPROX_PERCENT, _MHA_HEADS_PER_GROUP>;
 
-  // global totals
-  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + TMEM_DEALLOC_MBARS + GATE::MBARS + DOWN::MBARS;
-  static constexpr uint32_t SMEM_SIZE = LOAD_PIPE_SIZE + STORE_PIPE_SIZE + GATE::SMEM_SIZE + DOWN::SMEM_SIZE;
+  // totals
+  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + TMEM_DEALLOC_MBARS + MHA::MBARS;
+  static constexpr uint32_t SMEM_SIZE = LOAD_PIPE_SIZE + STORE_PIPE_SIZE + MHA::SMEM_SIZE;
 
-  static_assert(GATE::LOAD_PIPE_BUFFER_SIZE == DOWN::LOAD_PIPE_BUFFER_SIZE);
-  static_assert(LOAD_PIPE_DEPTH * GATE::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
-  static_assert(LOAD_PIPE_DEPTH * DOWN::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
-  static_assert(STORE_PIPE_DEPTH * GATE::STORE_WARPGROUPS * GATE::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
-  static_assert(STORE_PIPE_DEPTH * DOWN::STORE_WARPGROUPS * DOWN::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
-  static_assert(GATE::MBARS == 2);
+  // check mha load pipe alignment
+  static_assert(MHA::S::Q_PIPE_OFFSET == LOAD_PIPE_OFFSET);
+  static_assert((MHA::S::Q_PIPE_DEPTH * MHA::S::Q_PIPE_BUFFER_SIZE) + (MHA::S::K_PIPE_DEPTH * MHA::S::K_PIPE_BUFFER_SIZE) + (MHA::O::V_PIPE_DEPTH * MHA::O::V_PIPE_BUFFER_SIZE) == LOAD_PIPE_SIZE);
+
+  // check mha store pipe alignment
+  static_assert(MHA::O::STORE_PIPE_OFFSET == STORE_PIPE_OFFSET);
+  static_assert(MHA::O::STORE_PIPE_DEPTH * MHA::O::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
+
+  // check mha mbarrier section alignment
+  static_assert(MHA::S::Q_PIPE_MBAR_OFFSET == MHA_MBAR_OFFSET);
+  static_assert(MHA_MBAR_OFFSET + MHA::MBARS * 8 == MBARS * 8);
+
+  // check task interal smem pipes start after global store pipe
+  static_assert(MHA::SOFTMAX::SOFTMAX_PAYLOAD_PIPE_OFFSET == STORE_PIPE_OFFSET + STORE_PIPE_SIZE);
+
+  // check total smem size
+  static_assert(SMEM_SIZE + MBARS * 8 + 4 <= 232448);
+
+  // static_assert(GATE::LOAD_PIPE_BUFFER_SIZE == DOWN::LOAD_PIPE_BUFFER_SIZE);
+  // static_assert(LOAD_PIPE_DEPTH * GATE::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
+  // static_assert(LOAD_PIPE_DEPTH * DOWN::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
+  // static_assert(STORE_PIPE_DEPTH * GATE::STORE_WARPGROUPS * GATE::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
+  // static_assert(STORE_PIPE_DEPTH * DOWN::STORE_WARPGROUPS * DOWN::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
+  // static_assert(GATE::MBARS == 2);
 };
 
 struct globals {
-  const gate::globals gate_globals;
-  const down::globals down_globals;
-
-  // cross-task handoff
-  uint32_t* gate_out_ptr;
+  const mha::globals mha_globals;
 };
 
 template<typename CONFIG>
@@ -97,9 +102,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const uint32_t load_pipe_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_MBAR_OFFSET;
     const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
     const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
-    const uint32_t gate_compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::GATE::COMPUTE_PIPE_MBAR_OFFSET;
-    const uint32_t down_residual_pipe_mbar_addr = __mbar_base_addr + CONFIG::DOWN::RESIDUAL_PIPE_MBAR_OFFSET;
-    const uint32_t down_gamma_pipe_mbar_addr = __mbar_base_addr + CONFIG::DOWN::GAMMA_PIPE_MBAR_OFFSET;
 
     // initialize load pipe mbarriers
     #pragma unroll
@@ -128,33 +130,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // initialize tmem dealloc mbarrier
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "n"(1));
 
-    // initialize gate compute pipe mbarriers
-    #pragma unroll
-    for (int i = 0; i < CONFIG::GATE::COMPUTE_PIPE_DEPTH; i++) {
-      // cta 0 compute warps send compute completion signal to both cta 0 and cta 1
-      const uint32_t compute_mbar_addr = gate_compute_pipe_mbar_addr + (i * 16);
-      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(compute_mbar_addr), "n"(2));
-
-      // cta 0 and cta 1 store warpgroup warps send store completion signal to cta 0
-      const uint32_t store_mbar_addr = compute_mbar_addr + 8;
-      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(store_mbar_addr), "n"(16));
-    }
-
-    // initialize down residual pipe mbarriers
-    #pragma unroll
-    for (int i = 0; i < CONFIG::DOWN::RESIDUAL_PIPE_DEPTH; i++) {
-      // cta 0 / cta 1 load warps send tma completion signal to cta 0 / cta 1
-      const uint32_t tma_mbar_addr = down_residual_pipe_mbar_addr + (i * 8);
-      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tma_mbar_addr), "n"(1));
-    }
-
-    // initialize down gamma pipe mbarriers
-    #pragma unroll
-    for (int i = 0; i < CONFIG::DOWN::GAMMA_PIPE_DEPTH; i++) {
-      // cta 0 / cta 1 store warpgroups send cp.async completion signal to cta 0 / cta 1
-      const uint32_t load_mbar_addr = down_gamma_pipe_mbar_addr + (i * 8);
-      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(load_mbar_addr), "n"(1));
-    }
+    // initialize mha mbarriers
+    mha::mbarrier_init<typename CONFIG::MHA>(__mbar_base_addr);
 
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
@@ -182,26 +159,23 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
+    const uint32_t mha_num_tasks = g.mha_globals.B * (g.mha_globals.d_model / CONFIG::MHA::D) * (g.mha_globals.T / CONFIG::MHA::O::TASK_HEIGHT);
+
     uint32_t bitfield = 0xFFFF0000;
-    uint32_t buf_idx = 0;
+    //uint32_t buf_idx = 0;
 
     if (warp_id == 0 && elect_thread()) {
-      gate::load_warp<typename CONFIG::GATE>(g.gate_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
-      down::load_warp<typename CONFIG::DOWN, CONFIG::GATE::BN>(g.down_globals, g.gate_out_ptr, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
-    } else if ((warp_id == 1 || warp_id == 2) && cta_rank == 0 && elect_thread()) {
-      gate::compute_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
-      down::compute_warp<typename CONFIG::DOWN, CONFIG::GATE::COMPUTE_PIPE_MBAR_OFFSET>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
-    } else if (warp_id == 3 && elect_thread()) {
-      down::residual_warp<typename CONFIG::DOWN, CONFIG::STORE_PIPE_HANDOFF_BARRIER>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
+      mha::qk_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, mha_num_tasks, bitfield);
+    } else if (warp_id == 1 && elect_thread()) {
+      mha::v_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, mha_num_tasks, bitfield);
+    } else if (cta_rank == 0 && warp_id == 2 && elect_thread()) {
+      mha::s_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, mha_num_tasks, bitfield);
+    } else if (cta_rank == 0 && warp_id == 3 && elect_thread()) {
+      mha::o_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, mha_num_tasks, bitfield);
     }
-    return;
-  } else if (warpgroup_id == 1) {
-    // relinquish registers
-    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
-    return;
-  } else {
+  } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
-    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
 
     uint32_t cluster_id;
     asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
@@ -212,23 +186,36 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
-    gate::store_warpgroup<typename CONFIG::GATE, CONFIG::STORE_PIPE_HANDOFF_BARRIER>(g.gate_globals, g.gate_out_ptr, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
-    down::store_warpgroup<typename CONFIG::DOWN>(g.down_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
-  }
+    mha::softmax_warpgroup<typename CONFIG::MHA>(g.mha_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+  } else {
+    // relinquish registers
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
 
-  // guarantee store warpgroups are finished with tmem
-  asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::TMEM_DEALLOC_BARRIER), "n"(2 * WARPGROUP_SIZE) : "memory");
+    uint32_t cluster_id;
+    asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
 
-  if (warp_id == 12) {
-    // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
-    const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
-    if (elect_thread()) {
-      asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
+    uint32_t cta_rank;
+    asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
+
+    uint32_t lane_id;
+    asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
+
+    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+
+    if (warp_id == 12) {
+      // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
+      const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
+      if (elect_thread()) {
+        asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
+      }
+
+      // deallocate tmem
+      mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
+      asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "n"(CONFIG::TMEM_COLS));
     }
 
-    // deallocate tmem
-    mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
-    asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "n"(CONFIG::TMEM_COLS));
+    // wait for all open, committed tma groups to complete
+    asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
   }
 }
 
@@ -239,11 +226,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
 #include "sampler.cuh"
 
 template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
-__host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
-  std::cout << "Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
+__host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp) {
+  std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
 
-  gate::benchmark<typename CONFIG::GATE> gate_bench;
-  down::benchmark<typename CONFIG::DOWN> down_bench;
+  mha::benchmark<typename CONFIG::MHA> mha_bench;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -251,36 +237,36 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = gate_bench.cache_footprint(T, d_model, d_mlp) + down_bench.cache_footprint(T, d_model, d_mlp);
+  const size_t cache_footprint = mha_bench.cache_footprint(B, T, d_model, d_kv);
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
-  const size_t size_gate_out = T / CONFIG::GATE::BM;
-  uint32_t* gate_out_base_ptr;
-  CHECK_CUDA(cudaMalloc(&gate_out_base_ptr, (WARMUP_ITERS + BENCHMARK_ITERS) * size_gate_out * sizeof(uint32_t)));
+  std::vector<__nv_bfloat16*> z_ptrs(buf_count);
+  const size_t size_z = size_t(B) * T * d_model;
+  for (size_t i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
+  }
 
-  gate_bench.allocate_device_memory(buf_count);
-  down_bench.allocate_device_memory(buf_count, gate_bench.z_ptrs);
+  mha_bench.allocate_device_memory(buf_count, z_ptrs);
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
-  util::fill<uint32_t, util::FillMode::CONSTANT>(gate_out_base_ptr, (WARMUP_ITERS + BENCHMARK_ITERS) * size_gate_out, 0.0f);
-  gate_bench.template initialize_device_memory<seed>(buf_count);
-  down_bench.template initialize_device_memory<seed>(buf_count);
+  for (size_t i = 0; i < buf_count; i++) {
+    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
+  }
+
+  mha_bench.initialize_device_memory(buf_count, seed, 1);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
   // prepare kernel inputs
-  std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(T, d_model, d_mlp, buf_count);
-  std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(T, d_model, d_mlp, buf_count);
+  std::vector<mha::globals> mha_globals = mha_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv);
 
   std::vector<globals> g;
-  for (size_t i = 0; i < WARMUP_ITERS + BENCHMARK_ITERS; i++) {
-    const size_t idx = i % buf_count;
-    uint32_t* gate_out_ptr = gate_out_base_ptr + (i * size_gate_out);
-    g.push_back(globals{gate_globals[idx], down_globals[idx], gate_out_ptr});
+  for (size_t i = 0; i < buf_count; i++) {
+    g.push_back(globals{mha_globals[i]});
   }
 
   // set kernel attributes
@@ -310,7 +296,8 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (size_t i = 0; i < WARMUP_ITERS; i++) {
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[i]));
+    size_t idx = i % buf_count;
+    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &warmup_graph));
   CHECK_CUDA(cudaGraphInstantiate(&warmup_exec, warmup_graph, 0));
@@ -318,7 +305,8 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[WARMUP_ITERS + i]));
+    size_t idx = i % buf_count;
+    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &benchmark_graph));
   CHECK_CUDA(cudaGraphInstantiate(&benchmark_exec, benchmark_graph, 0));
@@ -350,7 +338,7 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = gate_bench.flops(T, d_model, d_mlp) + down_bench.flops(T, d_model, d_mlp);
+  const uint64_t flops = mha_bench.flops(B, T, d_model);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -364,14 +352,15 @@ __host__ void benchmark(uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   CHECK_CUDA(cudaGraphDestroy(warmup_graph));
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
-  CHECK_CUDA(cudaFree(gate_out_base_ptr));
-  gate_bench.clean_up(buf_count);
-  down_bench.clean_up(buf_count);
+  for (size_t i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaFree(z_ptrs[i]));
+  }
+  mha_bench.clean_up(buf_count);
 }
 
 __host__
 int main() {
-  benchmark<config<4, 2, 1, 4, 1, 4>, 500, 100>(8192, 4096, 16384);
+  benchmark<config<8.0f, 10, 32>, 3000, 1500>(2, 8192, 4096, 1024, 16384);
 }
 
 #else
@@ -404,42 +393,63 @@ __host__ void test(gate::test_params &gate_test_params, down::test_params &down_
   CHECK_CUDA(cudaStreamSynchronize(stream));
 }
 
-__host__
-void test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z1, const at::Tensor& row_scale_ptr,
-                     const at::Tensor& WD, const at::Tensor& R, at::Tensor& Z2, const at::Tensor& gamma_ptr, at::Tensor& ss_ptr,
-                     uint32_t T, uint32_t d_model, uint32_t d_mlp,
-                     at::Tensor& gate_out_ptr) {
-  gate::test_params gate_test_params{
-    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
-    T, d_model, d_mlp,
-    row_scale_ptr.data_ptr<float>()
-  };
-  down::test_params down_test_params{
-    reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WD.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(R.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(Z2.data_ptr<at::BFloat16>()),
-    T, d_model, d_mlp,
-    reinterpret_cast<__nv_bfloat16*>(gamma_ptr.data_ptr<at::BFloat16>()),
-    ss_ptr.data_ptr<float>()
-  };
+template<typename CONFIG>
+__host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_ptr, __nv_bfloat16* o_ptr,
+                   uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, cudaStream_t stream) {
+  const uint32_t h = d_model / CONFIG::D;
+  const uint32_t h_kv = d_kv / CONFIG::D;
 
-  test<config<4, 2, 0, 0, 0, 0>>(gate_test_params, down_test_params,
-                                 reinterpret_cast<uint32_t*>(gate_out_ptr.data_ptr<int32_t>()),
-                                 at::cuda::getCurrentCUDAStream());
+  // prepare kernel inputs
+  CUtensorMap q_tmap;
+  init_mha_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmap, q_ptr, size_t(B) * T, h, CONFIG::D);
+
+  CUtensorMap k_tmap;
+  constexpr uint32_t K_BOX_HEIGHT = CONFIG::S::BN >> 1;
+  init_mha_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmap, k_ptr, size_t(B) * T, h_kv, CONFIG::D);
+
+  CUtensorMap v_tmap;
+  constexpr uint32_t V_BOX_HEIGHT = CONFIG::O::BK;
+  init_mha_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmap, v_ptr, size_t(B) * T, h_kv, CONFIG::D);
+
+  CUtensorMap o_tmap;
+  init_mha_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmap, o_ptr, size_t(B) * T, h, CONFIG::D);
+
+  mha::globals mha_globals{};
+
+  globals g{q_tmap, k_tmap, v_tmap, o_tmap, B, T, d_model};
+
+  // set kernel attributes
+  constexpr int smem_size = CONFIG::SMEM_SIZE;
+  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
+
+  // prepare kernel launch config
+  const size_t num_tasks = size_t(B) * h * (T / CONFIG::O::TASK_HEIGHT);
+  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
+  dim3 grid(num_clusters);
+  dim3 block(CTA_SIZE);
+  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+
+  // launch kernel
+  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
+  CHECK_CUDA(cudaGetLastError());
+  CHECK_CUDA(cudaStreamSynchronize(stream));
+}
+
+__host__
+void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
+                     uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
+  test<config<8.0f, 10, 32>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
+                             reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+                             B, T, d_model, d_kv,
+                             at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
-        // gate params
-        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("Z1"), pybind11::arg("row_scale_ptr"),
-        // down params
-        pybind11::arg("WD"), pybind11::arg("R"), pybind11::arg("Z2"), pybind11::arg("gamma_ptr"), pybind11::arg("ss_ptr"),
-        pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"),
-        pybind11::arg("gate_out_ptr"));
+        pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"),
+        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"));
 }
 
 #endif

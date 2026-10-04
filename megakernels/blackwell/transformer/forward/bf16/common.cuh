@@ -24,7 +24,7 @@ uint32_t elect_thread() {
 }
 
 __device__ __forceinline__
-void mbarrier_try_wait(const uint32_t addr, const uint32_t phase) {
+void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
   const uint32_t ticks = 0x989680;
   asm volatile(
     "{\n\t"
@@ -47,13 +47,34 @@ float tanhh(const float x) {
 }
 
 __device__ __forceinline__
-void add2(float &d0, float &d1, const float a0, const float a1, const float b0, const float b1) {
+float ex2_mufu(float x) {
+  float y;
+  asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
+  return y;
+}
+
+__device__ __forceinline__
+float max2(float a, float b) {
+  float d;
+  asm("max.ftz.f32 %0, %1, %2;" : "=f"(d) : "f"(a), "f"(b));
+  return d;
+}
+
+__device__ __forceinline__
+float max3(float a, float b, float c) {
+  float d;
+  asm("max.ftz.f32 %0, %1, %2, %3;" : "=f"(d) : "f"(a), "f"(b), "f"(c));
+  return d;
+}
+
+__device__ __forceinline__
+void add2(float &d0, float &d1, float a0, float a1, const float b0, const float b1) {
   asm(
     "{\n\t"
     ".reg .b64 a, b, d;\n\t"
     "mov.b64 a, {%2, %3};\n\t"
     "mov.b64 b, {%4, %5};\n\t"
-    "add.f32x2 d, a, b;\n\t"
+    "add.rn.ftz.f32x2 d, a, b;\n\t"
     "mov.b64 {%0, %1}, d;\n\t"
     "}"
     : "=f"(d0), "=f"(d1)
@@ -62,13 +83,13 @@ void add2(float &d0, float &d1, const float a0, const float a1, const float b0, 
 }
 
 __device__ __forceinline__
-void mul2(float &d0, float &d1, const float a0, const float a1, const float b0, const float b1) {
+void sub2(float &d0, float &d1, float a0, float a1, const float b0, const float b1) {
   asm(
     "{\n\t"
     ".reg .b64 a, b, d;\n\t"
     "mov.b64 a, {%2, %3};\n\t"
     "mov.b64 b, {%4, %5};\n\t"
-    "mul.f32x2 d, a, b;\n\t"
+    "sub.rn.ftz.f32x2 d, a, b;\n\t"
     "mov.b64 {%0, %1}, d;\n\t"
     "}"
     : "=f"(d0), "=f"(d1)
@@ -77,19 +98,75 @@ void mul2(float &d0, float &d1, const float a0, const float a1, const float b0, 
 }
 
 __device__ __forceinline__
-void fma2(float &d0, float &d1, const float a0, const float a1, const float b0, const float b1, const float c0, const float c1) {
+void mul2(float &d0, float &d1, float a0, float a1, const float b0, const float b1) {
+  asm(
+    "{\n\t"
+    ".reg .b64 a, b, d;\n\t"
+    "mov.b64 a, {%2, %3};\n\t"
+    "mov.b64 b, {%4, %5};\n\t"
+    "mul.rn.ftz.f32x2 d, a, b;\n\t"
+    "mov.b64 {%0, %1}, d;\n\t"
+    "}"
+    : "=f"(d0), "=f"(d1)
+    : "f"(a0), "f"(a1), "f"(b0), "f"(b1)
+  );
+}
+
+__device__ __forceinline__
+void fma2(float &d0, float &d1, float a0, float a1, const float b0, const float b1, const float c0, const float c1) {
   asm(
     "{\n\t"
     ".reg .b64 a, b, c, d;\n\t"
     "mov.b64 a, {%2, %3};\n\t"
     "mov.b64 b, {%4, %5};\n\t"
     "mov.b64 c, {%6, %7};\n\t"
-    "fma.rn.f32x2 d, a, b, c;\n\t"
+    "fma.rn.ftz.f32x2 d, a, b, c;\n\t"
     "mov.b64 {%0, %1}, d;\n\t"
     "}"
     : "=f"(d0), "=f"(d1)
     : "f"(a0), "f"(a1), "f"(b0), "f"(b1), "f"(c0), "f"(c1)
   );
+}
+
+__device__ __forceinline__
+float ex2_polynomial(float x) {
+  constexpr float MAGIC = 12582912.0f;
+  constexpr float FLOOR = -100.0f;
+
+  x = fmaxf(x, FLOOR);
+
+  const float t = x + MAGIC;
+  const float n = t - MAGIC;
+  const float f = x - n;
+
+  float r = 0.05500893f;
+  r = __fmaf_rn(r, f, 0.24221096f);
+  r = __fmaf_rn(r, f, 0.69328293f);
+  r = __fmaf_rn(r, f, 1.0f);
+
+  return __uint_as_float(__float_as_uint(r) + (__float_as_uint(t) << 23));
+}
+
+__device__ __forceinline__
+void ex2_polynomial2(float &y0, float &y1, float x0, float x1) {
+  constexpr float MAGIC = 12582912.0f;
+  constexpr float FLOOR = -100.0f;
+
+  x0 = fmaxf(x0, FLOOR);
+  x1 = fmaxf(x1, FLOOR);
+
+  float t0, t1, n0, n1, f0, f1;
+  add2(t0, t1, x0, x1, MAGIC, MAGIC);
+  sub2(n0, n1, t0, t1, MAGIC, MAGIC);
+  sub2(f0, f1, x0, x1, n0, n1);
+
+  float r0, r1;
+  fma2(r0, r1, f0, f1, 0.05500893f, 0.05500893f, 0.24221096f, 0.24221096f);
+  fma2(r0, r1, r0, r1, f0, f1, 0.69328293f, 0.69328293f);
+  fma2(r0, r1, r0, r1, f0, f1, 1.0f, 1.0f);
+
+  y0 = __uint_as_float(__float_as_uint(r0) + (__float_as_uint(t0) << 23));
+  y1 = __uint_as_float(__float_as_uint(r1) + (__float_as_uint(t1) << 23));
 }
 
 __device__ __forceinline__
@@ -113,13 +190,29 @@ std::pair<uint32_t, uint32_t> compute_task_coords_cta_swizzle(uint32_t task_id, 
   return {task_m, task_col};
 }
 
+template<uint32_t GROUP_SIZE>
+__device__ __forceinline__
+std::pair<uint32_t, uint32_t> compute_task_coords_cta_swizzle_horizontal(uint32_t task_id, uint32_t task_grid_m, uint32_t task_grid_n) {
+  const uint32_t tasks_per_group = task_grid_n * GROUP_SIZE;
+  const uint32_t group_idx = task_id / tasks_per_group;
+  const uint32_t local_group_idx = task_id % tasks_per_group;
+  const uint32_t local_group_size = std::min(GROUP_SIZE, task_grid_m - (group_idx * GROUP_SIZE));
+  const uint32_t task_col = local_group_idx / local_group_size;
+  const uint32_t task_row = (group_idx * GROUP_SIZE) + (local_group_idx % local_group_size);
+  const uint32_t task_n = group_idx % 2 == 0 ? task_col : task_grid_n - 1 - task_col;
+  return {task_row, task_n};
+}
+
 template<typename CONFIG>
 __device__ __forceinline__
 std::pair<uint32_t, uint32_t> compute_task_coords(uint32_t task_id, uint32_t task_grid_m, uint32_t task_grid_n) {
   if constexpr (CONFIG::TASK_MODE == 0) {
     return compute_task_coords_raster_order(task_id, task_grid_n);
-  } else {
+  } else if constexpr (CONFIG::TASK_MODE == 1) {
     return compute_task_coords_cta_swizzle<CONFIG::GROUP_SIZE>(task_id, task_grid_m, task_grid_n);
+  } else {
+    static_assert(CONFIG::TASK_MODE == 2, "TASK_MODE must be 0 (raster), 1 (vertical cta swizzle) or 2 (horizontal cta swizzle)");
+    return compute_task_coords_cta_swizzle_horizontal<CONFIG::GROUP_SIZE>(task_id, task_grid_m, task_grid_n);
   }
 }
 
@@ -147,6 +240,34 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 
   const uint32_t box_dim[tensor_rank] = {BOX_WIDTH, BOX_HEIGHT, 1};
   const uint32_t element_strides[tensor_rank] = {1, 1, 1};
+
+  CHECK_CU(cuTensorMapEncodeTiled(
+    tmap,
+    CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16,
+    tensor_rank,
+    (void*) ptr,
+    global_dim,
+    global_strides,
+    box_dim,
+    element_strides,
+    CUtensorMapInterleave_enum::CU_TENSOR_MAP_INTERLEAVE_NONE,
+    SWIZZLE,
+    CUtensorMapL2promotion_enum::CU_TENSOR_MAP_L2_PROMOTION_NONE,
+    CUtensorMapFloatOOBfill_enum::CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE
+  ));
+}
+
+template<uint32_t BOX_HEIGHT, uint32_t BOX_WIDTH, CUtensorMapSwizzle SWIZZLE>
+__host__ void init_mha_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t global_height, uint64_t heads, uint64_t head_dim) {
+  constexpr uint32_t tensor_rank = 4;
+
+  const uint64_t global_dim[tensor_rank] = {uint64_t(BOX_WIDTH), head_dim / uint64_t(BOX_WIDTH), heads, global_height};
+  const uint64_t global_strides[tensor_rank-1] = {uint64_t(BOX_WIDTH) * sizeof(__nv_bfloat16),
+                                                  head_dim * sizeof(__nv_bfloat16),
+                                                  heads * head_dim * sizeof(__nv_bfloat16)};
+
+  const uint32_t box_dim[tensor_rank] = {BOX_WIDTH, 1, 1, BOX_HEIGHT};
+  const uint32_t element_strides[tensor_rank] = {1, 1, 1, 1};
 
   CHECK_CU(cuTensorMapEncodeTiled(
     tmap,
