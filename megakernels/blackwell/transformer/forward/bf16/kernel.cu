@@ -159,20 +159,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
-    const uint32_t mha_num_tasks = g.mha_globals.B * (g.mha_globals.d_model / CONFIG::MHA::D) * (g.mha_globals.T / CONFIG::MHA::O::TASK_HEIGHT);
-
     uint32_t bitfield = 0xFFFF0000;
-    //uint32_t buf_idx = 0;
 
-    if (warp_id == 0 && elect_thread()) {
-      mha::qk_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, mha_num_tasks, bitfield);
-    } else if (warp_id == 1 && elect_thread()) {
-      mha::v_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, mha_num_tasks, bitfield);
-    } else if (cta_rank == 0 && warp_id == 2 && elect_thread()) {
-      mha::s_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, mha_num_tasks, bitfield);
-    } else if (cta_rank == 0 && warp_id == 3 && elect_thread()) {
-      mha::o_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, mha_num_tasks, bitfield);
-    }
+    mha::producer_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield);
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
