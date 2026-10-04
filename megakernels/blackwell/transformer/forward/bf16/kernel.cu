@@ -358,14 +358,12 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(gate::test_params &gate_test_params, down::test_params &down_test_params, uint32_t* gate_out_ptr, cudaStream_t stream) {
-  gate::test<typename CONFIG::GATE> gate_test;
-  down::test<typename CONFIG::DOWN> down_test;
+__host__ void test(mha::test_params &mha_test_params, cudaStream_t stream) {
+  mha::test<typename CONFIG::MHA> mha_test;
 
   // prepare kernel inputs
-  gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
-  down::globals down_globals = down_test.prepare_kernel_inputs(down_test_params);
-  globals g{gate_globals, down_globals, gate_out_ptr};
+  mha::globals mha_globals = mha_test.prepare_kernel_inputs(mha_test_params);
+  globals g{mha_globals};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -382,57 +380,18 @@ __host__ void test(gate::test_params &gate_test_params, down::test_params &down_
   CHECK_CUDA(cudaStreamSynchronize(stream));
 }
 
-template<typename CONFIG>
-__host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_ptr, __nv_bfloat16* o_ptr,
-                   uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, cudaStream_t stream) {
-  const uint32_t h = d_model / CONFIG::D;
-  const uint32_t h_kv = d_kv / CONFIG::D;
-
-  // prepare kernel inputs
-  CUtensorMap q_tmap;
-  init_mha_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmap, q_ptr, size_t(B) * T, h, CONFIG::D);
-
-  CUtensorMap k_tmap;
-  constexpr uint32_t K_BOX_HEIGHT = CONFIG::S::BN >> 1;
-  init_mha_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmap, k_ptr, size_t(B) * T, h_kv, CONFIG::D);
-
-  CUtensorMap v_tmap;
-  constexpr uint32_t V_BOX_HEIGHT = CONFIG::O::BK;
-  init_mha_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmap, v_ptr, size_t(B) * T, h_kv, CONFIG::D);
-
-  CUtensorMap o_tmap;
-  init_mha_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmap, o_ptr, size_t(B) * T, h, CONFIG::D);
-
-  mha::globals mha_globals{};
-
-  globals g{q_tmap, k_tmap, v_tmap, o_tmap, B, T, d_model};
-
-  // set kernel attributes
-  constexpr int smem_size = CONFIG::SMEM_SIZE;
-  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
-
-  // prepare kernel launch config
-  const size_t num_tasks = size_t(B) * h * (T / CONFIG::O::TASK_HEIGHT);
-  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
-  dim3 grid(num_clusters);
-  dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
-
-  // launch kernel
-  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
-  CHECK_CUDA(cudaGetLastError());
-  CHECK_CUDA(cudaStreamSynchronize(stream));
-}
-
 __host__
 void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
-  test<config<8.0f, 10, 32>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-                             B, T, d_model, d_kv,
-                             at::cuda::getCurrentCUDAStream());
+  mha::test_params mha_test_params{
+    reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+    B, T, d_model, d_kv,
+  };
+
+  test<config<8.0f, 10, 32>>(mha_test_params, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
