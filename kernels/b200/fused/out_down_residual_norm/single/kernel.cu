@@ -940,8 +940,8 @@ int main() {
   // config<TASK_MODE, GROUP_SIZE>
   // benchmark<config<0, 0>, 12000, 8000>(8192, 4096, 4096);
   // benchmark<config<0, 0>, 3000, 2000>(8192, 4096, 16384);
-  // benchmark<config<0, 0>, 6000, 4000>(16384, 4096, 4096);
-  benchmark<config<0, 0>, 1500, 1000>(16384, 4096, 16384);
+  benchmark<config<0, 0>, 6000, 4000>(16384, 4096, 4096);
+  // benchmark<config<0, 0>, 1500, 1000>(16384, 4096, 16384);
 }
 
 #else
