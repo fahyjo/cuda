@@ -114,6 +114,8 @@ struct config {
 struct globals {
   const mha::globals mha_globals;
   const out::globals out_globals;
+
+  uint32_t* mha_out_ptr;
 };
 
 template<typename CONFIG>
@@ -226,7 +228,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
-    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, g.mha_out_ptr, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
 
     if (warp_id == 12) {
       // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
@@ -270,10 +272,13 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
-  const size_t size_x = size_t(B) * T * d_model;
   std::vector<float*> x_ptrs(buf_count);
+  std::vector<uint32_t*> mha_out_ptrs(buf_count);
+  const size_t size_x = size_t(B) * T * d_model;
+  const size_t size_mha_out = (size_t(B) * T) / CONFIG::MHA::O::TASK_HEIGHT;
   for (size_t i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(float)));
+    CHECK_CUDA(cudaMalloc(&mha_out_ptrs[i], size_mha_out * sizeof(uint32_t)));
   }
 
   mha_bench.allocate_device_memory(buf_count);
@@ -284,6 +289,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   constexpr uint64_t seed = 2024;
   for (size_t i = 0; i < buf_count; i++) {
     util::fill<float, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+    util::fill<uint32_t, util::FillMode::CONSTANT>(mha_out_ptrs[i], size_mha_out, 0.0f);
   }
 
   mha_bench.initialize_device_memory(buf_count, seed, 1);
@@ -297,7 +303,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{mha_globals[i], out_globals[i]});
+    g.push_back(globals{mha_globals[i], out_globals[i], mha_out_ptrs[i]});
   }
 
   // set kernel attributes
@@ -369,8 +375,8 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = mha_bench.flops(B, T, d_model)
-                       + out_bench.flops(B, T, d_model);
+  const uint64_t flops = mha_bench.flops(B, T, d_model);
+  //+ out_bench.flops(B, T, d_model);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -407,7 +413,14 @@ __host__ void test(mha::test_params &mha_test_params, cudaStream_t stream) {
 
   // prepare kernel inputs
   mha::globals mha_globals = mha_test.prepare_kernel_inputs(mha_test_params);
-  globals g{mha_globals};
+
+  // allocate mha task row task-completed counts
+  const size_t size_mha_out = (size_t(mha_test_params.B) * mha_test_params.T) / CONFIG::MHA::O::TASK_HEIGHT;
+  uint32_t* mha_out_ptr;
+  CHECK_CUDA(cudaMalloc(&mha_out_ptr, size_mha_out * sizeof(uint32_t)));
+  CHECK_CUDA(cudaMemsetAsync(mha_out_ptr, 0, size_mha_out * sizeof(uint32_t), stream));
+
+  globals g{mha_globals, {}, mha_out_ptr};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -418,10 +431,21 @@ __host__ void test(mha::test_params &mha_test_params, cudaStream_t stream) {
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
 
-  // launch kernel 
+  // launch kernel
   CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
   CHECK_CUDA(cudaGetLastError());
   CHECK_CUDA(cudaStreamSynchronize(stream));
+
+  // check every task row was counted once per q head per cta
+  const uint32_t expected_count = (mha_test_params.d_model / CONFIG::MHA::D) * CLUSTER_SIZE;
+  std::vector<uint32_t> mha_out(size_mha_out);
+  CHECK_CUDA(cudaMemcpy(mha_out.data(), mha_out_ptr, size_mha_out * sizeof(uint32_t), cudaMemcpyDeviceToHost));
+  CHECK_CUDA(cudaFree(mha_out_ptr));
+  for (size_t i = 0; i < size_mha_out; i++) {
+    if (mha_out[i] != expected_count) {
+      throw std::runtime_error("mha task row " + std::to_string(i) + " count " + std::to_string(mha_out[i]) + " != " + std::to_string(expected_count));
+    }
+  }
 }
 
 __host__

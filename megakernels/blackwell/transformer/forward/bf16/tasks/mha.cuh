@@ -2540,7 +2540,7 @@ void softmax_warpgroup(const globals &g,
 
 template<typename CONFIG>
 __device__ __forceinline__
-void correction_warpgroup(const globals &g,
+void correction_warpgroup(const globals &g, uint32_t* mha_out_ptr,
                           const uint32_t warp_id,
                           const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
                           const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id) {
@@ -2548,6 +2548,9 @@ void correction_warpgroup(const globals &g,
   const uint32_t correction_lane_id = (correction_warp_id * WARP_SIZE) + lane_id;
   
   const uint32_t num_tasks = g.B * (g.d_model / CONFIG::D) * (g.T / CONFIG::O::TASK_HEIGHT);
+
+  const uint64_t mha_out_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(mha_out_ptr));
+  uint64_t prev_mha_out_addr = 0;
 
   const uint32_t o_pipe_addr = __tmem_base_addr + CONFIG::O::O_PIPE_OFFSET + (((cta_rank * 128) + (correction_warp_id * 32)) << 16);
   const uint32_t store_pipe_addr = __smem_base_addr + CONFIG::O::STORE_PIPE_OFFSET;
@@ -2701,8 +2704,15 @@ void correction_warpgroup(const globals &g,
       }
     }
 
-    // wait for the previous task's tma stores to finish reading the store pipe buffers
-    asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
+    if (correction_warp_id == 0 && elect_thread()) {
+      // wait for the previous task's tma stores to complete
+      asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
+
+      // increment previous task row task-completed count
+      if (prev_mha_out_addr != 0) {
+        asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(prev_mha_out_addr), "n"(1u) : "memory");
+      }
+    }
 
     // wait on warpgroup softmax-store payload full barrier
     asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::SOFTMAX::STORE_PAYLOAD_FULL_BARRIER), "n"(2 * WARPGROUP_SIZE) : "memory");
@@ -2834,6 +2844,19 @@ void correction_warpgroup(const globals &g,
 
     // flip o compute phase
     bitfield ^= (0x1 << 1);
+
+    // update mha out addr for this task
+    prev_mha_out_addr = mha_out_base_addr + (((t.row / CONFIG::O::TASK_HEIGHT) + t.m_blk) * sizeof(uint32_t));
+  }
+
+  if (correction_warp_id == 0 && elect_thread()) {
+    // wait for the final task's tma stores to complete
+    asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
+
+    // increment final task row task-completed count
+    if (prev_mha_out_addr != 0) {
+      asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(prev_mha_out_addr), "n"(1u) : "memory");
+    }
   }
 }
 
