@@ -4,12 +4,15 @@
 #include "common.cuh"
 #include "macros.cuh"
 #include "tasks/mha.cuh"
+#include "tasks/out_residual_norm.cuh"
 #include "util.cuh"
 
 namespace mha = tasks::mha;
+namespace out = tasks::out_residual_norm;
 namespace util = bench::util;
 
-template<float _MHA_RESCALE_THRESHOLD, uint32_t _MHA_APPROX_PERCENT, uint32_t _MHA_HEADS_PER_GROUP>
+template<float _MHA_RESCALE_THRESHOLD, uint32_t _MHA_APPROX_PERCENT, uint32_t _MHA_HEADS_PER_GROUP,
+         uint32_t _OUT_TASK_MODE, uint32_t _OUT_GROUP_SIZE>
 struct config {
   // load pipe
   static constexpr uint32_t LOAD_PIPE_DEPTH = 4;
@@ -24,30 +27,41 @@ struct config {
   static constexpr uint32_t STORE_PIPE_OFFSET = LOAD_PIPE_OFFSET + LOAD_PIPE_SIZE;
   static constexpr uint32_t STORE_PIPE_SIZE = 32768;
 
+  // gamma pipe
+  static constexpr uint32_t GAMMA_PIPE_DEPTH = 2;
+  static constexpr uint32_t GAMMA_PIPE_OFFSET = STORE_PIPE_OFFSET + STORE_PIPE_SIZE;
+  static constexpr uint32_t GAMMA_PIPE_SIZE = 1024;
+
+  static constexpr uint32_t GAMMA_PIPE_MBARS = GAMMA_PIPE_DEPTH;
+  static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
+
   // compute pipe
   static constexpr uint32_t COMPUTE_PIPE_DEPTH = 2;
 
   static constexpr uint32_t COMPUTE_PIPE_MBARS = COMPUTE_PIPE_DEPTH * 2;
-  static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
+  static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = GAMMA_PIPE_MBAR_OFFSET + (GAMMA_PIPE_MBARS * 8);
 
   // tmem config
   static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
   static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
   static constexpr uint32_t TMEM_COLS = 512;
 
-  // mbarrier section offsets
+  // mha config
   static constexpr uint32_t MHA_MBAR_OFFSET = TMEM_DEALLOC_MBAR_OFFSET + (TMEM_DEALLOC_MBARS * 8);
+  using MHA = mha::config<MHA_MBAR_OFFSET, _MHA_RESCALE_THRESHOLD, _MHA_APPROX_PERCENT, _MHA_HEADS_PER_GROUP>;
+
+  // out config
+  static constexpr uint32_t OUT_MBAR_OFFSET = MHA_MBAR_OFFSET + (MHA::MBARS * 8);
+  using OUT = out::config<GAMMA_PIPE_MBAR_OFFSET, COMPUTE_PIPE_MBAR_OFFSET, OUT_MBAR_OFFSET, _OUT_TASK_MODE, _OUT_GROUP_SIZE>;
 
   // global barriers
+  static constexpr uint32_t SET_MAX_REG_BARRIER = 13;
   static constexpr uint32_t STORE_PIPE_HANDOFF_BARRIER = 14;
   static constexpr uint32_t TMEM_DEALLOC_BARRIER = 15;
 
-  // task configs
-  using MHA = mha::config<MHA_MBAR_OFFSET, _MHA_RESCALE_THRESHOLD, _MHA_APPROX_PERCENT, _MHA_HEADS_PER_GROUP>;
-
   // totals
-  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + TMEM_DEALLOC_MBARS + MHA::MBARS;
-  static constexpr uint32_t SMEM_SIZE = LOAD_PIPE_SIZE + STORE_PIPE_SIZE + MHA::SMEM_SIZE;
+  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + GAMMA_PIPE_MBARS + TMEM_DEALLOC_MBARS + MHA::MBARS + OUT::MBARS;
+  static constexpr uint32_t SMEM_SIZE = LOAD_PIPE_SIZE + STORE_PIPE_SIZE + GAMMA_PIPE_SIZE + MHA::SMEM_SIZE;
 
   // check mha load pipe alignment
   static_assert(MHA::S::Q_PIPE_OFFSET == LOAD_PIPE_OFFSET);
@@ -57,12 +71,34 @@ struct config {
   static_assert(MHA::O::STORE_PIPE_OFFSET == STORE_PIPE_OFFSET);
   static_assert(MHA::O::STORE_PIPE_DEPTH * MHA::O::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
 
+  // check mha payload pipe alignments
+  static_assert(MHA::SOFTMAX::SOFTMAX_PAYLOAD_PIPE_OFFSET == GAMMA_PIPE_OFFSET);
+  static_assert(MHA::SOFTMAX::CORRECTION_PAYLOAD_PIPE_OFFSET == GAMMA_PIPE_OFFSET + (GAMMA_PIPE_SIZE >> 1));
+  static_assert(MHA::SOFTMAX::STORE_PAYLOAD_PIPE_OFFSET == GAMMA_PIPE_OFFSET + GAMMA_PIPE_SIZE);
+
   // check mha mbarrier section alignment
   static_assert(MHA::S::Q_PIPE_MBAR_OFFSET == MHA_MBAR_OFFSET);
-  static_assert(MHA_MBAR_OFFSET + MHA::MBARS * 8 == MBARS * 8);
 
-  // check task interal smem pipes start after global store pipe
-  static_assert(MHA::SOFTMAX::SOFTMAX_PAYLOAD_PIPE_OFFSET == STORE_PIPE_OFFSET + STORE_PIPE_SIZE);
+  // check out load pipe alignment
+  static_assert(OUT::LOAD_PIPE_OFFSET == LOAD_PIPE_OFFSET);
+  static_assert(OUT::LOAD_PIPE_DEPTH * OUT::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
+
+  // check out residual pipe alignment
+  static_assert(OUT::RESIDUAL_PIPE_OFFSET == STORE_PIPE_OFFSET);
+  static_assert(OUT::RESIDUAL_PIPE_DEPTH * OUT::RESIDUAL_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
+
+  // check out gamma pipe aligment
+  static_assert(OUT::GAMMA_PIPE_OFFSET == GAMMA_PIPE_OFFSET);
+  static_assert(OUT::GAMMA_PIPE_DEPTH * OUT::GAMMA_PIPE_BUFFER_SIZE == (GAMMA_PIPE_SIZE >> 1));
+  static_assert(OUT::GAMMA_PIPE_MBAR_OFFSET == GAMMA_PIPE_MBAR_OFFSET);
+
+  // check out compute pipe
+  static_assert(OUT::COMPUTE_PIPE_DEPTH == COMPUTE_PIPE_DEPTH);
+  static_assert(OUT::COMPUTE_PIPE_MBAR_OFFSET == COMPUTE_PIPE_MBAR_OFFSET);
+
+  // check out mbarrier section alignment
+  static_assert(OUT::LOAD_PIPE_MBAR_OFFSET == OUT_MBAR_OFFSET);
+  static_assert(OUT_MBAR_OFFSET + OUT::MBARS * 8 == MBARS * 8);
 
   // check total smem size
   static_assert(SMEM_SIZE + MBARS * 8 + 4 <= 232448);
@@ -77,6 +113,7 @@ struct config {
 
 struct globals {
   const mha::globals mha_globals;
+  const out::globals out_globals;
 };
 
 template<typename CONFIG>
@@ -219,6 +256,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
 
   mha::benchmark<typename CONFIG::MHA> mha_bench;
+  out::benchmark<typename CONFIG::OUT> out_bench;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -226,36 +264,40 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
-  const size_t cache_footprint = mha_bench.cache_footprint(B, T, d_model, d_kv);
+  const size_t cache_footprint = mha_bench.cache_footprint(B, T, d_model, d_kv)
+                               + out_bench.cache_footprint(B, T, d_model);
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
-  std::vector<__nv_bfloat16*> z_ptrs(buf_count);
-  const size_t size_z = size_t(B) * T * d_model;
+  const size_t size_x = size_t(B) * T * d_model;
+  std::vector<float*> x_ptrs(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(float)));
   }
 
-  mha_bench.allocate_device_memory(buf_count, z_ptrs);
+  mha_bench.allocate_device_memory(buf_count);
+  out_bench.allocate_device_memory(buf_count, mha_bench.o_ptrs, x_ptrs);
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
   for (size_t i = 0; i < buf_count; i++) {
-    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
+    util::fill<float, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
   }
 
   mha_bench.initialize_device_memory(buf_count, seed, 1);
+  out_bench.initialize_device_memory(buf_count, seed, 4);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
   // prepare kernel inputs
   std::vector<mha::globals> mha_globals = mha_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv);
+  std::vector<out::globals> out_globals = out_bench.prepare_kernel_inputs(buf_count, B, T, d_model);
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{mha_globals[i]});
+    g.push_back(globals{mha_globals[i], out_globals[i]});
   }
 
   // set kernel attributes
@@ -327,7 +369,8 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = mha_bench.flops(B, T, d_model);
+  const uint64_t flops = mha_bench.flops(B, T, d_model)
+                       + out_bench.flops(B, T, d_model);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -342,14 +385,15 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
   for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaFree(z_ptrs[i]));
+    CHECK_CUDA(cudaFree(x_ptrs[i]));
   }
   mha_bench.clean_up(buf_count);
+  out_bench.clean_up(buf_count);
 }
 
 __host__
 int main() {
-  benchmark<config<8.0f, 10, 32>, 3000, 1500>(2, 8192, 4096, 1024, 16384);
+  benchmark<config<8.0f, 10, 32, 0, 0>, 3000, 1500>(2, 8192, 4096, 1024, 16384);
 }
 
 #else
@@ -391,7 +435,7 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
     B, T, d_model, d_kv,
   };
 
-  test<config<8.0f, 10, 32>>(mha_test_params, at::cuda::getCurrentCUDAStream());
+  test<config<8.0f, 10, 32, 0, 0>>(mha_test_params, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {

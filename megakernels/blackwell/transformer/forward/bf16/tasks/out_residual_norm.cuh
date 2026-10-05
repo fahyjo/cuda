@@ -8,7 +8,7 @@ namespace util = bench::util;
 
 namespace tasks::out_residual_norm {
 
-template<uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
+template<uint32_t _GAMMA_PIPE_MBAR_OFFSET, uint32_t _COMPUTE_PIPE_MBAR_OFFSET, uint32_t _MBAR_OFFSET, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
   static constexpr uint32_t BM = 128;
@@ -34,7 +34,7 @@ struct config {
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
 
   static constexpr uint32_t LOAD_PIPE_MBARS = LOAD_PIPE_DEPTH * 2;
-  static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = 0;
+  static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = _MBAR_OFFSET;
 
   static constexpr uint32_t A_PARTITION_SIZE = BM * LOAD_TMA_K * sizeof(__nv_bfloat16);
   static constexpr uint32_t B_PARTITION_SIZE = (BN >> 1) * LOAD_TMA_K * sizeof(__nv_bfloat16);
@@ -45,7 +45,7 @@ struct config {
   static constexpr uint32_t COMPUTE_PIPE_OFFSET = 0;
 
   static constexpr uint32_t COMPUTE_PIPE_MBARS = COMPUTE_PIPE_DEPTH * 2;
-  static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
+  static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = _COMPUTE_PIPE_MBAR_OFFSET;
 
   // store config
   static constexpr uint32_t STORE_STAGES = BN / RESIDUAL_LOAD_TMA_K;
@@ -57,7 +57,7 @@ struct config {
   static constexpr uint32_t RESIDUAL_PIPE_OFFSET = LOAD_PIPE_OFFSET + (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE);
 
   static constexpr uint32_t RESIDUAL_PIPE_MBARS = RESIDUAL_PIPE_DEPTH;
-  static constexpr uint32_t RESIDUAL_PIPE_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
+  static constexpr uint32_t RESIDUAL_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
 
   static constexpr uint32_t RESIDUAL_PIPE_BUFFER_SIZE = BM * RESIDUAL_LOAD_TMA_K * sizeof(float);
   static constexpr uint32_t RESIDUAL_PIPE_BUFFER_WIDTH = RESIDUAL_LOAD_TMA_K * sizeof(float);
@@ -69,7 +69,7 @@ struct config {
   static constexpr uint32_t GAMMA_PIPE_OFFSET = RESIDUAL_PIPE_OFFSET + (RESIDUAL_PIPE_DEPTH * RESIDUAL_PIPE_BUFFER_SIZE);
 
   static constexpr uint32_t GAMMA_PIPE_MBARS = GAMMA_PIPE_DEPTH;
-  static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = RESIDUAL_PIPE_MBAR_OFFSET + (RESIDUAL_PIPE_MBARS * 8);
+  static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = _GAMMA_PIPE_MBAR_OFFSET;
 
   static constexpr uint32_t GAMMA_PIPE_BUFFER_SIZE = BN * sizeof(__nv_bfloat16);
 
@@ -77,15 +77,9 @@ struct config {
   static constexpr uint32_t TASK_SIZE = 2 * BM * BN;
   static constexpr uint32_t TASK_MODE = _TASK_MODE;
   static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
-  
-  // tmem config
-  static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
-  static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = GAMMA_PIPE_MBAR_OFFSET + (GAMMA_PIPE_MBARS * 8);
-  static constexpr uint32_t TMEM_COLS = 512;
 
   // totals
-  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + RESIDUAL_PIPE_MBARS + GAMMA_PIPE_MBARS + TMEM_DEALLOC_MBARS;
-  static constexpr uint32_t SMEM_SIZE = (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE) + (RESIDUAL_PIPE_DEPTH * RESIDUAL_PIPE_BUFFER_SIZE) + (GAMMA_PIPE_DEPTH * GAMMA_PIPE_BUFFER_SIZE);
+  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + RESIDUAL_PIPE_MBARS;
 };
 
 struct globals {
@@ -179,7 +173,7 @@ struct benchmark {
 
     std::vector<globals> g;
     for (size_t i = 0; i < buf_count; i++) {
-      g.push_back(globals{x_tmaps[i], w_tmaps[i], r_tmaps[i], T, d_model, d_model, gamma_ptrs[i], rs_ptrs[i], z_ptrs[i], ss_ptrs[i]});
+      g.push_back(globals{x_tmaps[i], w_tmaps[i], r_tmaps[i], B * T, d_model, d_model, gamma_ptrs[i], rs_ptrs[i], z_ptrs[i], ss_ptrs[i]});
     }
 
     return g;

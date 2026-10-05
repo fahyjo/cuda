@@ -284,3 +284,29 @@ __host__ void init_mha_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_
     CUtensorMapFloatOOBfill_enum::CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE
   ));
 }
+
+template<typename T, uint32_t BOX_HEIGHT, uint32_t BOX_WIDTH, CUtensorMapDataType DTYPE, CUtensorMapSwizzle SWIZZLE>
+__host__ void init_3d_tensor_map2(CUtensorMap* tmap, T* ptr, uint64_t global_height, uint64_t global_width) {
+  constexpr uint32_t tensor_rank = 3;
+
+  const uint64_t global_dim[tensor_rank] = {uint64_t(BOX_WIDTH), global_height, global_width / uint64_t(BOX_WIDTH)};
+  const uint64_t global_strides[tensor_rank-1] = {global_width * sizeof(T), uint64_t(BOX_WIDTH) * sizeof(T)};
+
+  const uint32_t box_dim[tensor_rank] = {BOX_WIDTH, BOX_HEIGHT, 1};
+  const uint32_t element_strides[tensor_rank] = {1, 1, 1};
+
+  CHECK_CU(cuTensorMapEncodeTiled(
+    tmap,
+    DTYPE,
+    tensor_rank,
+    (void*) ptr,
+    global_dim,
+    global_strides,
+    box_dim,
+    element_strides,
+    CUtensorMapInterleave_enum::CU_TENSOR_MAP_INTERLEAVE_NONE,
+    SWIZZLE,
+    CUtensorMapL2promotion_enum::CU_TENSOR_MAP_L2_PROMOTION_NONE,
+    CUtensorMapFloatOOBfill_enum::CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE
+  ));
+}

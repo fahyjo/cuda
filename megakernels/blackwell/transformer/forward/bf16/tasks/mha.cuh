@@ -175,7 +175,7 @@ struct config {
     static constexpr uint32_t STORE_PAYLOAD_FULL_BARRIER = 8;
 
     // totals
-    static constexpr uint32_t SMEM_SIZE = (SOFTMAX_PAYLOAD_PIPE_DEPTH * SOFTMAX_PAYLOAD_PIPE_BUFFER_SIZE) + (CORRECTION_PAYLOAD_PIPE_DEPTH * CORRECTION_PAYLOAD_PIPE_BUFFER_SIZE) + (STORE_PAYLOAD_PIPE_DEPTH * STORE_PAYLOAD_PIPE_BUFFER_SIZE);
+    static constexpr uint32_t SMEM_SIZE = STORE_PAYLOAD_PIPE_DEPTH * STORE_PAYLOAD_PIPE_BUFFER_SIZE;
   };
 
   // local totals
@@ -2856,16 +2856,17 @@ struct benchmark {
   }
 
   __host__
-  void allocate_device_memory(size_t buf_count, const std::vector<__nv_bfloat16*> &out_ptrs) {
+  void allocate_device_memory(size_t buf_count) {
     q_ptrs.resize(buf_count);
     k_ptrs.resize(buf_count);
     v_ptrs.resize(buf_count);
-    o_ptrs = out_ptrs;
+    o_ptrs.resize(buf_count);
 
     for (size_t i = 0; i < buf_count; i++) {
       CHECK_CUDA(cudaMalloc(&q_ptrs[i], size_qo * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&k_ptrs[i], size_kv * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&v_ptrs[i], size_kv * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&o_ptrs[i], size_qo * sizeof(__nv_bfloat16)));
     }
   }
 
@@ -2875,6 +2876,7 @@ struct benchmark {
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(q_ptrs[i], size_qo, seed + i * 100 + seed_offset, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(k_ptrs[i], size_kv, seed + i * 100 + seed_offset + 1, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(v_ptrs[i], size_kv, seed + i * 100 + seed_offset + 2, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(o_ptrs[i], size_qo, 0.0f);
     }
   }
 
@@ -2916,6 +2918,7 @@ struct benchmark {
       CHECK_CUDA(cudaFree(q_ptrs[i]));
       CHECK_CUDA(cudaFree(k_ptrs[i]));
       CHECK_CUDA(cudaFree(v_ptrs[i]));
+      CHECK_CUDA(cudaFree(o_ptrs[i]));
     }
   }
 };
