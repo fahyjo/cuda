@@ -8,7 +8,8 @@ namespace util = bench::util;
 
 namespace tasks::mha {
 
-template<uint32_t _MBAR_OFFSET, float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP>
+template<uint32_t _LOAD_PIPE_FREE_MBAR_OFFSET, uint32_t _COMPUTE_PIPE_FREE_MBAR_OFFSET, uint32_t _STORE_PIPE_FREE_MBAR_OFFSET,
+         uint32_t _MBAR_OFFSET, float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP>
 struct config {
   // head dim
   static constexpr uint32_t D = 128;
@@ -178,6 +179,11 @@ struct config {
     static constexpr uint32_t SMEM_SIZE = STORE_PAYLOAD_PIPE_DEPTH * STORE_PAYLOAD_PIPE_BUFFER_SIZE;
   };
 
+  // global pipe free mbarriers
+  static constexpr uint32_t LOAD_PIPE_FREE_MBAR_OFFSET = _LOAD_PIPE_FREE_MBAR_OFFSET;
+  static constexpr uint32_t COMPUTE_PIPE_FREE_MBAR_OFFSET = _COMPUTE_PIPE_FREE_MBAR_OFFSET;
+  static constexpr uint32_t STORE_PIPE_FREE_MBAR_OFFSET = _STORE_PIPE_FREE_MBAR_OFFSET;
+
   // local totals
   static constexpr uint32_t MBARS = S::MBARS + O::MBARS;
   static constexpr uint32_t SMEM_SIZE = SOFTMAX::SMEM_SIZE;
@@ -317,9 +323,10 @@ __device__ __forceinline__
 void producer_warpgroup(const globals &g,
                         const uint32_t warp_id,
                         const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
-                        const uint32_t cluster_id, const uint32_t cta_rank,
-                        uint32_t &bitfield) {
+                        const uint32_t cluster_id, const uint32_t cta_rank) {
   const uint32_t num_tasks = g.B * (g.d_model / CONFIG::D) * (g.T / CONFIG::O::TASK_HEIGHT);
+
+  uint32_t bitfield = 0xFFFF0000;
 
   if (warp_id == 0 && elect_thread()) {
     // create q cache policy
@@ -728,6 +735,12 @@ void producer_warpgroup(const globals &g,
       // flip o drain phase
       bitfield ^= (0x1 << 16);
     }
+
+    // cta 0 executes mbarrier arrive operation on cta 0 and cta 1 load pipe free mbarrier
+    const uint32_t load_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_FREE_MBAR_OFFSET;
+    constexpr uint16_t cta_mask = 0x0003;
+    asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n"
+                :: "r"(load_pipe_free_mbar_addr), "h"(cta_mask) : "memory");
   }
 }
 
@@ -2540,10 +2553,11 @@ void softmax_warpgroup(const globals &g,
 
 template<typename CONFIG>
 __device__ __forceinline__
-void correction_warpgroup(const globals &g, uint32_t* mha_out_ptr,
+void correction_warpgroup(const globals &g,
                           const uint32_t warp_id,
                           const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
-                          const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id) {
+                          const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id,
+                          uint32_t* mha_out_ptr) {
   const uint32_t correction_warp_id = warp_id % 4;
   const uint32_t correction_lane_id = (correction_warp_id * WARP_SIZE) + lane_id;
   
@@ -2850,8 +2864,16 @@ void correction_warpgroup(const globals &g, uint32_t* mha_out_ptr,
   }
 
   if (correction_warp_id == 0 && elect_thread()) {
+    // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 compute pipe free mbarrier
+    const uint32_t compute_pipe_free_mbar_addr = (__mbar_base_addr + CONFIG::COMPUTE_PIPE_FREE_MBAR_OFFSET) & 0xFEFFFFFF;
+    asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(compute_pipe_free_mbar_addr) : "memory");
+
     // wait for the final task's tma stores to complete
     asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
+
+    // cta 0 / cta 1 executes mbarrier arrive operation on cta 0 / cta 1 store pipe free mbarrier
+    const uint32_t store_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::STORE_PIPE_FREE_MBAR_OFFSET;
+    asm volatile("mbarrier.arrive.relaxed.cta.shared::cta.b64 _, [%0];\n" :: "r"(store_pipe_free_mbar_addr) : "memory");
 
     // increment final task row task-completed count
     if (prev_mha_out_addr != 0) {

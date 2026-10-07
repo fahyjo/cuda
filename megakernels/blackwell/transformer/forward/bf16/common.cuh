@@ -40,6 +40,17 @@ void mbarrier_try_wait(uint32_t addr, uint32_t phase) {
 }
 
 __device__ __forceinline__
+void task_row_try_wait(uint64_t addr, uint32_t task_row_count, uint32_t interval) {
+    uint32_t count;
+    do {
+      asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(count) : "l"(addr) : "memory"); 
+      if (count < task_row_count) __nanosleep(interval);
+    } while (count < task_row_count);
+
+    asm volatile("fence.proxy.async.global;\n" ::: "memory");
+}
+
+__device__ __forceinline__
 float tanhh(const float x) {
   float y;
   asm("tanh.approx.f32 %0, %1;" : "=f"(y) : "f"(x));

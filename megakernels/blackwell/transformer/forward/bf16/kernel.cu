@@ -46,21 +46,57 @@ struct config {
   static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
   static constexpr uint32_t TMEM_COLS = 512;
 
+  // coarse pipe free mbarriers
+  static constexpr uint32_t LOAD_PIPE_FREE_MBARS = 1;
+  static constexpr uint32_t LOAD_PIPE_FREE_MBAR_OFFSET = TMEM_DEALLOC_MBAR_OFFSET + (TMEM_DEALLOC_MBARS * 8);
+
+  static constexpr uint32_t COMPUTE_PIPE_FREE_MBARS = 1;
+  static constexpr uint32_t COMPUTE_PIPE_FREE_MBAR_OFFSET = LOAD_PIPE_FREE_MBAR_OFFSET + (LOAD_PIPE_FREE_MBARS * 8);
+
+  static constexpr uint32_t STORE_PIPE_FREE_MBARS = 1;
+  static constexpr uint32_t STORE_PIPE_FREE_MBAR_OFFSET = COMPUTE_PIPE_FREE_MBAR_OFFSET + (COMPUTE_PIPE_FREE_MBARS * 8);
+
   // mha config
-  static constexpr uint32_t MHA_MBAR_OFFSET = TMEM_DEALLOC_MBAR_OFFSET + (TMEM_DEALLOC_MBARS * 8);
-  using MHA = mha::config<MHA_MBAR_OFFSET, _MHA_RESCALE_THRESHOLD, _MHA_APPROX_PERCENT, _MHA_HEADS_PER_GROUP>;
+  static constexpr uint32_t MHA_MBAR_OFFSET = STORE_PIPE_FREE_MBAR_OFFSET + (STORE_PIPE_FREE_MBARS * 8);
+  using MHA = mha::config<LOAD_PIPE_FREE_MBAR_OFFSET, COMPUTE_PIPE_FREE_MBAR_OFFSET, STORE_PIPE_FREE_MBAR_OFFSET,
+                          MHA_MBAR_OFFSET, _MHA_RESCALE_THRESHOLD, _MHA_APPROX_PERCENT, _MHA_HEADS_PER_GROUP>;
 
   // out config
   static constexpr uint32_t OUT_MBAR_OFFSET = MHA_MBAR_OFFSET + (MHA::MBARS * 8);
-  using OUT = out::config<GAMMA_PIPE_MBAR_OFFSET, COMPUTE_PIPE_MBAR_OFFSET, OUT_MBAR_OFFSET, _OUT_TASK_MODE, _OUT_GROUP_SIZE>;
+  using OUT = out::config<GAMMA_PIPE_MBAR_OFFSET, COMPUTE_PIPE_MBAR_OFFSET,
+                          LOAD_PIPE_FREE_MBAR_OFFSET, COMPUTE_PIPE_FREE_MBAR_OFFSET, STORE_PIPE_FREE_MBAR_OFFSET,
+                          OUT_MBAR_OFFSET, _OUT_TASK_MODE, _OUT_GROUP_SIZE>;
 
-  // global barriers
-  static constexpr uint32_t SET_MAX_REG_BARRIER = 13;
-  static constexpr uint32_t STORE_PIPE_HANDOFF_BARRIER = 14;
-  static constexpr uint32_t TMEM_DEALLOC_BARRIER = 15;
+  // global barrier table
+  struct BARRIERS {
+    struct GLOBAL {
+      static constexpr uint32_t A = 12;
+      static constexpr uint32_t B = 13;
+    };
+
+    struct MHA {
+      static constexpr uint32_t SOFTMAX_PAYLOAD_A = 2;
+      static constexpr uint32_t SOFTMAX_PAYLOAD_B = 3;
+      static constexpr uint32_t CORRECTION_PAYLOAD_EMPTY = 4; // left with unconsumed arrivals
+      static constexpr uint32_t CORRECTION_PAYLOAD_FULL = 5;
+      static constexpr uint32_t STORE_PAYLOAD_EMPTY_0 = 6;    // left with unconsumed arrivals
+      static constexpr uint32_t STORE_PAYLOAD_EMPTY_1 = 7;    // left with unconsumed arrivals
+      static constexpr uint32_t STORE_PAYLOAD_FULL_0 = 8;
+      static constexpr uint32_t STORE_PAYLOAD_FULL_1 = 9;
+      static constexpr uint32_t STORE = 10;
+    };
+
+    struct OUT {
+      static constexpr uint32_t STORE = 1;
+      static constexpr uint32_t RESIDUAL_PIPE_BUFFER_EMPTY_0 = 11;
+      static constexpr uint32_t RESIDUAL_PIPE_BUFFER_EMPTY_1 = 15;
+    };
+  };
 
   // totals
-  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + GAMMA_PIPE_MBARS + TMEM_DEALLOC_MBARS + MHA::MBARS + OUT::MBARS;
+  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + GAMMA_PIPE_MBARS + TMEM_DEALLOC_MBARS
+                                  + LOAD_PIPE_FREE_MBARS + COMPUTE_PIPE_FREE_MBARS + STORE_PIPE_FREE_MBARS
+                                  + MHA::MBARS + OUT::MBARS;
   static constexpr uint32_t SMEM_SIZE = LOAD_PIPE_SIZE + STORE_PIPE_SIZE + GAMMA_PIPE_SIZE + MHA::SMEM_SIZE;
 
   // check mha load pipe alignment
@@ -78,6 +114,17 @@ struct config {
 
   // check mha mbarrier section alignment
   static_assert(MHA::S::Q_PIPE_MBAR_OFFSET == MHA_MBAR_OFFSET);
+
+  // check mha barriers
+  static_assert(MHA::SOFTMAX::SOFTMAX_PAYLOAD_A_BARRIER == BARRIERS::MHA::SOFTMAX_PAYLOAD_A);
+  static_assert(MHA::SOFTMAX::SOFTMAX_PAYLOAD_B_BARRIER == BARRIERS::MHA::SOFTMAX_PAYLOAD_B);
+  static_assert(MHA::SOFTMAX::CORRECTION_PAYLOAD_EMPTY_BARRIER == BARRIERS::MHA::CORRECTION_PAYLOAD_EMPTY);
+  static_assert(MHA::SOFTMAX::CORRECTION_PAYLOAD_FULL_BARRIER == BARRIERS::MHA::CORRECTION_PAYLOAD_FULL);
+  static_assert(MHA::SOFTMAX::STORE_PAYLOAD_EMPTY_BARRIER == BARRIERS::MHA::STORE_PAYLOAD_EMPTY_0);
+  static_assert(MHA::SOFTMAX::STORE_PAYLOAD_EMPTY_BARRIER + 1 == BARRIERS::MHA::STORE_PAYLOAD_EMPTY_1);
+  static_assert(MHA::SOFTMAX::STORE_PAYLOAD_FULL_BARRIER == BARRIERS::MHA::STORE_PAYLOAD_FULL_0);
+  static_assert(MHA::SOFTMAX::STORE_PAYLOAD_FULL_BARRIER + 1 == BARRIERS::MHA::STORE_PAYLOAD_FULL_1);
+  static_assert(MHA::O::STORE_BARRIER == BARRIERS::MHA::STORE);
 
   // check out load pipe alignment
   static_assert(OUT::LOAD_PIPE_OFFSET == LOAD_PIPE_OFFSET);
@@ -100,15 +147,21 @@ struct config {
   static_assert(OUT::LOAD_PIPE_MBAR_OFFSET == OUT_MBAR_OFFSET);
   static_assert(OUT_MBAR_OFFSET + OUT::MBARS * 8 == MBARS * 8);
 
+  // check out barriers
+  static_assert(OUT::STORE_BARRIER == BARRIERS::OUT::STORE);
+  static_assert(OUT::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0 == BARRIERS::OUT::RESIDUAL_PIPE_BUFFER_EMPTY_0);
+  static_assert(OUT::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1 == BARRIERS::OUT::RESIDUAL_PIPE_BUFFER_EMPTY_1);
+
+  // check pipe free mbarriers
+  static_assert(MHA::LOAD_PIPE_FREE_MBAR_OFFSET == LOAD_PIPE_FREE_MBAR_OFFSET);
+  static_assert(MHA::COMPUTE_PIPE_FREE_MBAR_OFFSET == COMPUTE_PIPE_FREE_MBAR_OFFSET);
+  static_assert(MHA::STORE_PIPE_FREE_MBAR_OFFSET == STORE_PIPE_FREE_MBAR_OFFSET);
+  static_assert(OUT::LOAD_PIPE_FREE_MBAR_OFFSET == LOAD_PIPE_FREE_MBAR_OFFSET);
+  static_assert(OUT::COMPUTE_PIPE_FREE_MBAR_OFFSET == COMPUTE_PIPE_FREE_MBAR_OFFSET);
+  static_assert(OUT::STORE_PIPE_FREE_MBAR_OFFSET == STORE_PIPE_FREE_MBAR_OFFSET);
+
   // check total smem size
   static_assert(SMEM_SIZE + MBARS * 8 + 4 <= 232448);
-
-  // static_assert(GATE::LOAD_PIPE_BUFFER_SIZE == DOWN::LOAD_PIPE_BUFFER_SIZE);
-  // static_assert(LOAD_PIPE_DEPTH * GATE::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
-  // static_assert(LOAD_PIPE_DEPTH * DOWN::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
-  // static_assert(STORE_PIPE_DEPTH * GATE::STORE_WARPGROUPS * GATE::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
-  // static_assert(STORE_PIPE_DEPTH * DOWN::STORE_WARPGROUPS * DOWN::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
-  // static_assert(GATE::MBARS == 2);
 };
 
 struct globals {
@@ -116,6 +169,8 @@ struct globals {
   const out::globals out_globals;
 
   uint32_t* mha_out_ptr;
+  
+  uint32_t epoch;
 };
 
 template<typename CONFIG>
@@ -139,8 +194,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
   if (warp_id == 0 && elect_thread()) {
     const uint32_t load_pipe_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_MBAR_OFFSET;
+    const uint32_t gamma_pipe_mbar_addr = __mbar_base_addr + CONFIG::GAMMA_PIPE_MBAR_OFFSET;
     const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
     const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
+    const uint32_t load_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_FREE_MBAR_OFFSET;
+    const uint32_t compute_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_FREE_MBAR_OFFSET;
+    const uint32_t store_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::STORE_PIPE_FREE_MBAR_OFFSET;
 
     // initialize load pipe mbarriers
     #pragma unroll
@@ -152,6 +211,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
       // cta 0 compute warps send mma completion signal to both cta 0 and cta 1
       const uint32_t mma_mbar_addr = tma_mbar_addr + 8;
       asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(mma_mbar_addr), "n"(2));
+    }
+
+    // initialize gamma pipe mbarriers
+    #pragma unroll
+    for (int i = 0; i < CONFIG::GAMMA_PIPE_DEPTH; i++) {
+      // cta 0 / cta 1 warpgroups send cp.async completion signal to cta 0 / cta 1
+      const uint32_t load_mbar_addr = gamma_pipe_mbar_addr + (i * 8);
+      asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(load_mbar_addr), "n"(1));
     }
 
     // initialize compute pipe mbarriers
@@ -169,15 +236,27 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // initialize tmem dealloc mbarrier
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "n"(1));
 
+    // initialize load pipe free mbarrier
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(load_pipe_free_mbar_addr), "n"(1));
+
+    // initialize compute pipe free mbarrier
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(compute_pipe_free_mbar_addr), "n"(2));
+
+    // initialize store pipe free mbarrier
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(store_pipe_free_mbar_addr), "n"(1));
+
     // initialize mha mbarriers
     mha::mbarrier_init<typename CONFIG::MHA>(__mbar_base_addr);
+
+    // initialize out mbarriers
+    out::mbarrier_init<typename CONFIG::OUT>(__mbar_base_addr);
 
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
 
     // guarantee mbarrier init visible to async proxy in cluster
     asm volatile("fence.proxy.async.shared::cluster;\n" ::: "memory");
-  } else if (warp_id == 12) {
+  } else if (warp_id == 4) {
     // allocate tmem
     const uint32_t tmem_base_addr = static_cast<uint32_t>(__cvta_generic_to_shared(&__tmem_base_addr));
     asm volatile("tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%0], %1;\n" :: "r"(tmem_base_addr), "r"(CONFIG::TMEM_COLS));
@@ -198,9 +277,17 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
+    // global pipe phase state shared across tasks
+    // bit 0 / 16: global load pipe tma / mma phase
+    // bit 1 / 17: global compute pipe compute / store phase
+    // bit 2 / 18: global gamma pipe load / free phase
     uint32_t bitfield = 0xFFFF0000;
-
-    mha::producer_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield);
+    uint32_t buf_idx = 0;
+    
+    const uint32_t mha_task_row_count = (g.mha_globals.d_model / CONFIG::MHA::D) * CLUSTER_SIZE * g.epoch;
+    mha::producer_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank);
+    out::producer_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield,
+                                                  g.mha_out_ptr, mha_task_row_count);
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
@@ -214,7 +301,35 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
+    // mha
     mha::softmax_warpgroup<typename CONFIG::MHA>(g.mha_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+
+    // post-mha sync
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::BARRIERS::GLOBAL::A), "n"(2 * WARPGROUP_SIZE) : "memory");
+
+    // request registers
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
+
+    // out
+    if (warpgroup_id == 1) {
+      out::store_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    }
+
+    // post-out sync
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::BARRIERS::GLOBAL::A), "n"(2 * WARPGROUP_SIZE) : "memory");
+
+    // deallocate tmem
+    if (warp_id == 4) {
+      // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
+      const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
+      if (elect_thread()) {
+        asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
+      }
+
+      // deallocate tmem
+      mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
+      asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "n"(CONFIG::TMEM_COLS));
+    }
   } else {
     // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
@@ -228,22 +343,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
-    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, g.mha_out_ptr, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    // mha
+    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, g.mha_out_ptr);
 
-    if (warp_id == 12) {
-      // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
-      const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
-      if (elect_thread()) {
-        asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
-      }
+    // post-mha sync
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::BARRIERS::GLOBAL::B), "n"(WARPGROUP_SIZE) : "memory");
 
-      // deallocate tmem
-      mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
-      asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "n"(CONFIG::TMEM_COLS));
-    }
-
-    // wait for all open, committed tma groups to complete
-    asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
+    // relinquish registers
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
   }
 }
 
@@ -333,8 +440,9 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (size_t i = 0; i < WARMUP_ITERS; i++) {
-    size_t idx = i % buf_count;
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
+    globals launch_g = g[i % buf_count];
+    launch_g.epoch = (i / buf_count) + 1;
+    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, launch_g));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &warmup_graph));
   CHECK_CUDA(cudaGraphInstantiate(&warmup_exec, warmup_graph, 0));
@@ -342,8 +450,10 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
-    size_t idx = i % buf_count;
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
+    const size_t launch = WARMUP_ITERS + i;
+    globals launch_g = g[launch % buf_count];
+    launch_g.epoch = (launch / buf_count) + 1;
+    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, launch_g));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &benchmark_graph));
   CHECK_CUDA(cudaGraphInstantiate(&benchmark_exec, benchmark_graph, 0));
@@ -375,8 +485,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  const uint64_t flops = mha_bench.flops(B, T, d_model);
-  //+ out_bench.flops(B, T, d_model);
+  const uint64_t flops = mha_bench.flops(B, T, d_model) + out_bench.flops(B, T, d_model);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -408,11 +517,13 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void test(mha::test_params &mha_test_params, cudaStream_t stream) {
+__host__ void test(mha::test_params &mha_test_params, out::test_params &out_test_params, cudaStream_t stream) {
   mha::test<typename CONFIG::MHA> mha_test;
+  out::test<typename CONFIG::OUT> out_test;
 
   // prepare kernel inputs
   mha::globals mha_globals = mha_test.prepare_kernel_inputs(mha_test_params);
+  out::globals out_globals = out_test.prepare_kernel_inputs(out_test_params);
 
   // allocate mha task row task-completed counts
   const size_t size_mha_out = (size_t(mha_test_params.B) * mha_test_params.T) / CONFIG::MHA::O::TASK_HEIGHT;
@@ -420,7 +531,7 @@ __host__ void test(mha::test_params &mha_test_params, cudaStream_t stream) {
   CHECK_CUDA(cudaMalloc(&mha_out_ptr, size_mha_out * sizeof(uint32_t)));
   CHECK_CUDA(cudaMemsetAsync(mha_out_ptr, 0, size_mha_out * sizeof(uint32_t), stream));
 
-  globals g{mha_globals, {}, mha_out_ptr};
+  globals g{mha_globals, out_globals, mha_out_ptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -450,6 +561,8 @@ __host__ void test(mha::test_params &mha_test_params, cudaStream_t stream) {
 
 __host__
 void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
+                     const at::Tensor& WO, const at::Tensor& R, const at::Tensor& GAMMA,
+                     at::Tensor& RS, at::Tensor& Z, at::Tensor& SS,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
   mha::test_params mha_test_params{
     reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
@@ -459,12 +572,28 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
     B, T, d_model, d_kv,
   };
 
-  test<config<8.0f, 10, 32, 0, 0>>(mha_test_params, at::cuda::getCurrentCUDAStream());
+  // out consumes the mha output
+  out::test_params out_test_params{
+    reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(WO.data_ptr<at::BFloat16>()),
+    R.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(GAMMA.data_ptr<at::BFloat16>()),
+    RS.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
+    SS.data_ptr<float>(),
+    B, T, d_model,
+  };
+
+  test<config<8.0f, 10, 32, 0, 0>>(mha_test_params, out_test_params, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
+        // mha test params
         pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"),
+        // out test params
+        pybind11::arg("WO"), pybind11::arg("R"), pybind11::arg("GAMMA"),
+        pybind11::arg("RS"), pybind11::arg("Z"), pybind11::arg("SS"),
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"));
 }
 
