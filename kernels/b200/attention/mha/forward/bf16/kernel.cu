@@ -2763,7 +2763,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(CONFIG::SOFTMAX::STORE_PAYLOAD_FULL_BARRIER + softmax_warpgroup_id), "n"(2 * WARPGROUP_SIZE) : "memory");
     }
   } else if (warpgroup_id == 3) {
-    // request registers
+    // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
 
     uint32_t cluster_id;
