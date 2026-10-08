@@ -4,11 +4,11 @@
 #include "common.cuh"
 #include "macros.cuh"
 #include "timeline.cuh"
-#include "tasks/mha.cuh"
+#include "tasks/multi_head_attention.cuh"
 #include "tasks/out_residual_norm.cuh"
 #include "util.cuh"
 
-namespace mha = tasks::mha;
+namespace mha = tasks::multi_head_attention;
 namespace out = tasks::out_residual_norm;
 namespace util = bench::util;
 
