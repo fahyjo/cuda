@@ -8,8 +8,7 @@ namespace util = bench::util;
 
 namespace tasks::mha {
 
-template<uint32_t _LOAD_PIPE_FREE_MBAR_OFFSET, uint32_t _COMPUTE_PIPE_FREE_MBAR_OFFSET, uint32_t _STORE_PIPE_FREE_MBAR_OFFSET,
-         uint32_t _MBAR_OFFSET, float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP>
+template<uint32_t _MBAR_OFFSET, float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP>
 struct config {
   // head dim
   static constexpr uint32_t D = 128;
@@ -178,11 +177,6 @@ struct config {
     // totals
     static constexpr uint32_t SMEM_SIZE = STORE_PAYLOAD_PIPE_DEPTH * STORE_PAYLOAD_PIPE_BUFFER_SIZE;
   };
-
-  // global pipe free mbarriers
-  static constexpr uint32_t LOAD_PIPE_FREE_MBAR_OFFSET = _LOAD_PIPE_FREE_MBAR_OFFSET;
-  static constexpr uint32_t COMPUTE_PIPE_FREE_MBAR_OFFSET = _COMPUTE_PIPE_FREE_MBAR_OFFSET;
-  static constexpr uint32_t STORE_PIPE_FREE_MBAR_OFFSET = _STORE_PIPE_FREE_MBAR_OFFSET;
 
   // local totals
   static constexpr uint32_t MBARS = S::MBARS + O::MBARS;
@@ -735,12 +729,6 @@ void producer_warpgroup(const globals &g,
       // flip o drain phase
       bitfield ^= (0x1 << 16);
     }
-
-    // cta 0 executes mbarrier arrive operation on cta 0 and cta 1 load pipe free mbarrier
-    const uint32_t load_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_FREE_MBAR_OFFSET;
-    constexpr uint16_t cta_mask = 0x0003;
-    asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n"
-                :: "r"(load_pipe_free_mbar_addr), "h"(cta_mask) : "memory");
   }
 }
 
@@ -2556,15 +2544,11 @@ __device__ __forceinline__
 void correction_warpgroup(const globals &g,
                           const uint32_t warp_id,
                           const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
-                          const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id,
-                          uint32_t* mha_out_ptr) {
+                          const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id) {
   const uint32_t correction_warp_id = warp_id % 4;
   const uint32_t correction_lane_id = (correction_warp_id * WARP_SIZE) + lane_id;
-  
-  const uint32_t num_tasks = g.B * (g.d_model / CONFIG::D) * (g.T / CONFIG::O::TASK_HEIGHT);
 
-  const uint64_t mha_out_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(mha_out_ptr));
-  uint64_t prev_mha_out_addr = 0;
+  const uint32_t num_tasks = g.B * (g.d_model / CONFIG::D) * (g.T / CONFIG::O::TASK_HEIGHT);
 
   const uint32_t o_pipe_addr = __tmem_base_addr + CONFIG::O::O_PIPE_OFFSET + (((cta_rank * 128) + (correction_warp_id * 32)) << 16);
   const uint32_t store_pipe_addr = __smem_base_addr + CONFIG::O::STORE_PIPE_OFFSET;
@@ -2718,15 +2702,8 @@ void correction_warpgroup(const globals &g,
       }
     }
 
-    if (correction_warp_id == 0 && elect_thread()) {
-      // wait for the previous task's tma stores to complete
-      asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
-
-      // increment previous task row task-completed count
-      if (prev_mha_out_addr != 0) {
-        asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(prev_mha_out_addr), "n"(1u) : "memory");
-      }
-    }
+    // wait for the previous task's tma stores to finish reading the store pipe buffers
+    asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
 
     // wait on warpgroup softmax-store payload full barrier
     asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::SOFTMAX::STORE_PAYLOAD_FULL_BARRIER), "n"(2 * WARPGROUP_SIZE) : "memory");
@@ -2858,28 +2835,10 @@ void correction_warpgroup(const globals &g,
 
     // flip o compute phase
     bitfield ^= (0x1 << 1);
-
-    // update mha out addr for this task
-    prev_mha_out_addr = mha_out_base_addr + (((t.row / CONFIG::O::TASK_HEIGHT) + t.m_blk) * sizeof(uint32_t));
   }
 
-  if (correction_warp_id == 0 && elect_thread()) {
-    // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 compute pipe free mbarrier
-    const uint32_t compute_pipe_free_mbar_addr = (__mbar_base_addr + CONFIG::COMPUTE_PIPE_FREE_MBAR_OFFSET) & 0xFEFFFFFF;
-    asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(compute_pipe_free_mbar_addr) : "memory");
-
-    // wait for the final task's tma stores to complete
-    asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
-
-    // cta 0 / cta 1 executes mbarrier arrive operation on cta 0 / cta 1 store pipe free mbarrier
-    const uint32_t store_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::STORE_PIPE_FREE_MBAR_OFFSET;
-    asm volatile("mbarrier.arrive.relaxed.cta.shared::cta.b64 _, [%0];\n" :: "r"(store_pipe_free_mbar_addr) : "memory");
-
-    // increment final task row task-completed count
-    if (prev_mha_out_addr != 0) {
-      asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(prev_mha_out_addr), "n"(1u) : "memory");
-    }
-  }
+  // wait for the final task's tma stores to complete
+  asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
 }
 
 template<typename CONFIG>

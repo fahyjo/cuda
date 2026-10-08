@@ -3,6 +3,7 @@
 #include <iostream>
 #include "common.cuh"
 #include "macros.cuh"
+#include "timeline.cuh"
 #include "tasks/mha.cuh"
 #include "tasks/out_residual_norm.cuh"
 #include "util.cuh"
@@ -46,25 +47,13 @@ struct config {
   static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
   static constexpr uint32_t TMEM_COLS = 512;
 
-  // coarse pipe free mbarriers
-  static constexpr uint32_t LOAD_PIPE_FREE_MBARS = 1;
-  static constexpr uint32_t LOAD_PIPE_FREE_MBAR_OFFSET = TMEM_DEALLOC_MBAR_OFFSET + (TMEM_DEALLOC_MBARS * 8);
-
-  static constexpr uint32_t COMPUTE_PIPE_FREE_MBARS = 1;
-  static constexpr uint32_t COMPUTE_PIPE_FREE_MBAR_OFFSET = LOAD_PIPE_FREE_MBAR_OFFSET + (LOAD_PIPE_FREE_MBARS * 8);
-
-  static constexpr uint32_t STORE_PIPE_FREE_MBARS = 1;
-  static constexpr uint32_t STORE_PIPE_FREE_MBAR_OFFSET = COMPUTE_PIPE_FREE_MBAR_OFFSET + (COMPUTE_PIPE_FREE_MBARS * 8);
-
   // mha config
-  static constexpr uint32_t MHA_MBAR_OFFSET = STORE_PIPE_FREE_MBAR_OFFSET + (STORE_PIPE_FREE_MBARS * 8);
-  using MHA = mha::config<LOAD_PIPE_FREE_MBAR_OFFSET, COMPUTE_PIPE_FREE_MBAR_OFFSET, STORE_PIPE_FREE_MBAR_OFFSET,
-                          MHA_MBAR_OFFSET, _MHA_RESCALE_THRESHOLD, _MHA_APPROX_PERCENT, _MHA_HEADS_PER_GROUP>;
+  static constexpr uint32_t MHA_MBAR_OFFSET = TMEM_DEALLOC_MBAR_OFFSET + (TMEM_DEALLOC_MBARS * 8);
+  using MHA = mha::config<MHA_MBAR_OFFSET, _MHA_RESCALE_THRESHOLD, _MHA_APPROX_PERCENT, _MHA_HEADS_PER_GROUP>;
 
   // out config
   static constexpr uint32_t OUT_MBAR_OFFSET = MHA_MBAR_OFFSET + (MHA::MBARS * 8);
   using OUT = out::config<GAMMA_PIPE_MBAR_OFFSET, COMPUTE_PIPE_MBAR_OFFSET,
-                          LOAD_PIPE_FREE_MBAR_OFFSET, COMPUTE_PIPE_FREE_MBAR_OFFSET, STORE_PIPE_FREE_MBAR_OFFSET,
                           OUT_MBAR_OFFSET, _OUT_TASK_MODE, _OUT_GROUP_SIZE>;
 
   // global barrier table
@@ -95,7 +84,6 @@ struct config {
 
   // totals
   static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + GAMMA_PIPE_MBARS + TMEM_DEALLOC_MBARS
-                                  + LOAD_PIPE_FREE_MBARS + COMPUTE_PIPE_FREE_MBARS + STORE_PIPE_FREE_MBARS
                                   + MHA::MBARS + OUT::MBARS;
   static constexpr uint32_t SMEM_SIZE = LOAD_PIPE_SIZE + STORE_PIPE_SIZE + GAMMA_PIPE_SIZE + MHA::SMEM_SIZE;
 
@@ -152,14 +140,6 @@ struct config {
   static_assert(OUT::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0 == BARRIERS::OUT::RESIDUAL_PIPE_BUFFER_EMPTY_0);
   static_assert(OUT::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1 == BARRIERS::OUT::RESIDUAL_PIPE_BUFFER_EMPTY_1);
 
-  // check pipe free mbarriers
-  static_assert(MHA::LOAD_PIPE_FREE_MBAR_OFFSET == LOAD_PIPE_FREE_MBAR_OFFSET);
-  static_assert(MHA::COMPUTE_PIPE_FREE_MBAR_OFFSET == COMPUTE_PIPE_FREE_MBAR_OFFSET);
-  static_assert(MHA::STORE_PIPE_FREE_MBAR_OFFSET == STORE_PIPE_FREE_MBAR_OFFSET);
-  static_assert(OUT::LOAD_PIPE_FREE_MBAR_OFFSET == LOAD_PIPE_FREE_MBAR_OFFSET);
-  static_assert(OUT::COMPUTE_PIPE_FREE_MBAR_OFFSET == COMPUTE_PIPE_FREE_MBAR_OFFSET);
-  static_assert(OUT::STORE_PIPE_FREE_MBAR_OFFSET == STORE_PIPE_FREE_MBAR_OFFSET);
-
   // check total smem size
   static_assert(SMEM_SIZE + MBARS * 8 + 4 <= 232448);
 };
@@ -169,7 +149,7 @@ struct globals {
   const out::globals out_globals;
 
   uint32_t* mha_out_ptr;
-  
+
   uint32_t epoch;
 };
 
@@ -197,9 +177,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const uint32_t gamma_pipe_mbar_addr = __mbar_base_addr + CONFIG::GAMMA_PIPE_MBAR_OFFSET;
     const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
     const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
-    const uint32_t load_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_FREE_MBAR_OFFSET;
-    const uint32_t compute_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_FREE_MBAR_OFFSET;
-    const uint32_t store_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::STORE_PIPE_FREE_MBAR_OFFSET;
 
     // initialize load pipe mbarriers
     #pragma unroll
@@ -235,15 +212,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     // initialize tmem dealloc mbarrier
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "n"(1));
-
-    // initialize load pipe free mbarrier
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(load_pipe_free_mbar_addr), "n"(1));
-
-    // initialize compute pipe free mbarrier
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(compute_pipe_free_mbar_addr), "n"(2));
-
-    // initialize store pipe free mbarrier
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(store_pipe_free_mbar_addr), "n"(1));
 
     // initialize mha mbarriers
     mha::mbarrier_init<typename CONFIG::MHA>(__mbar_base_addr);
@@ -283,11 +251,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // bit 2 / 18: global gamma pipe load / free phase
     uint32_t bitfield = 0xFFFF0000;
     uint32_t buf_idx = 0;
-    
-    const uint32_t mha_task_row_count = (g.mha_globals.d_model / CONFIG::MHA::D) * CLUSTER_SIZE * g.epoch;
+
     mha::producer_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank);
-    out::producer_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield,
-                                                  g.mha_out_ptr, mha_task_row_count);
+
+    grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
+    out::producer_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield);
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
@@ -304,8 +273,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // mha
     mha::softmax_warpgroup<typename CONFIG::MHA>(g.mha_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
 
-    // post-mha sync
-    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::BARRIERS::GLOBAL::A), "n"(2 * WARPGROUP_SIZE) : "memory");
+    grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
@@ -344,10 +312,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
     // mha
-    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, g.mha_out_ptr);
+    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
 
-    // post-mha sync
-    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::BARRIERS::GLOBAL::B), "n"(WARPGROUP_SIZE) : "memory");
+    // mha -> out
+    grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
@@ -382,10 +350,9 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::vector<float*> x_ptrs(buf_count);
   std::vector<uint32_t*> mha_out_ptrs(buf_count);
   const size_t size_x = size_t(B) * T * d_model;
-  const size_t size_mha_out = (size_t(B) * T) / CONFIG::MHA::O::TASK_HEIGHT;
   for (size_t i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(float)));
-    CHECK_CUDA(cudaMalloc(&mha_out_ptrs[i], size_mha_out * sizeof(uint32_t)));
+    CHECK_CUDA(cudaMalloc(&mha_out_ptrs[i], sizeof(uint32_t)));
   }
 
   mha_bench.allocate_device_memory(buf_count);
@@ -396,7 +363,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   constexpr uint64_t seed = 2024;
   for (size_t i = 0; i < buf_count; i++) {
     util::fill<float, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
-    util::fill<uint32_t, util::FillMode::CONSTANT>(mha_out_ptrs[i], size_mha_out, 0.0f);
+    util::fill<uint32_t, util::FillMode::CONSTANT>(mha_out_ptrs[i], 1, 0.0f);
   }
 
   mha_bench.initialize_device_memory(buf_count, seed, 1);
@@ -410,7 +377,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{mha_globals[i], out_globals[i], mha_out_ptrs[i]});
+    g.push_back(globals{mha_globals[i], out_globals[i], mha_out_ptrs[i], 0});
   }
 
   // set kernel attributes
@@ -436,6 +403,15 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   dim3 grid(NUM_CLUSTERS);
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+
+#ifdef TIMELINE
+  // per-cta event timeline, overwritten by every launch (holds the final benchmark launch)
+  constexpr size_t timeline_ctas = NUM_CLUSTERS * CLUSTER_SIZE;
+  uint64_t* timeline_dev;
+  CHECK_CUDA(cudaMalloc(&timeline_dev, timeline_ctas * timeline::COUNT * sizeof(uint64_t)));
+  CHECK_CUDA(cudaMemset(timeline_dev, 0, timeline_ctas * timeline::COUNT * sizeof(uint64_t)));
+  CHECK_CUDA(cudaMemcpyToSymbol(timeline_ptr, &timeline_dev, sizeof(timeline_dev)));
+#endif
 
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
@@ -491,6 +467,11 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
   std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl << std::endl;
 
+#ifdef TIMELINE
+  report_timeline(timeline_dev, timeline_ctas);
+  CHECK_CUDA(cudaFree(timeline_dev));
+#endif
+
   // clean up
   CHECK_CUDA(cudaEventDestroy(start));
   CHECK_CUDA(cudaEventDestroy(stop));
@@ -501,6 +482,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   CHECK_CUDA(cudaStreamDestroy(stream));
   for (size_t i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaFree(x_ptrs[i]));
+    CHECK_CUDA(cudaFree(mha_out_ptrs[i]));
   }
   mha_bench.clean_up(buf_count);
   out_bench.clean_up(buf_count);
@@ -525,11 +507,10 @@ __host__ void test(mha::test_params &mha_test_params, out::test_params &out_test
   mha::globals mha_globals = mha_test.prepare_kernel_inputs(mha_test_params);
   out::globals out_globals = out_test.prepare_kernel_inputs(out_test_params);
 
-  // allocate mha task row task-completed counts
-  const size_t size_mha_out = (size_t(mha_test_params.B) * mha_test_params.T) / CONFIG::MHA::O::TASK_HEIGHT;
+  // allocate mha -> out grid sync arrival count
   uint32_t* mha_out_ptr;
-  CHECK_CUDA(cudaMalloc(&mha_out_ptr, size_mha_out * sizeof(uint32_t)));
-  CHECK_CUDA(cudaMemsetAsync(mha_out_ptr, 0, size_mha_out * sizeof(uint32_t), stream));
+  CHECK_CUDA(cudaMalloc(&mha_out_ptr, sizeof(uint32_t)));
+  CHECK_CUDA(cudaMemsetAsync(mha_out_ptr, 0, sizeof(uint32_t), stream));
 
   globals g{mha_globals, out_globals, mha_out_ptr, 1};
 
@@ -547,15 +528,12 @@ __host__ void test(mha::test_params &mha_test_params, out::test_params &out_test
   CHECK_CUDA(cudaGetLastError());
   CHECK_CUDA(cudaStreamSynchronize(stream));
 
-  // check every task row was counted once per q head per cta
-  const uint32_t expected_count = (mha_test_params.d_model / CONFIG::MHA::D) * CLUSTER_SIZE;
-  std::vector<uint32_t> mha_out(size_mha_out);
-  CHECK_CUDA(cudaMemcpy(mha_out.data(), mha_out_ptr, size_mha_out * sizeof(uint32_t), cudaMemcpyDeviceToHost));
+  // check every cluster arrived once on the mha -> out grid sync
+  uint32_t mha_out;
+  CHECK_CUDA(cudaMemcpy(&mha_out, mha_out_ptr, sizeof(uint32_t), cudaMemcpyDeviceToHost));
   CHECK_CUDA(cudaFree(mha_out_ptr));
-  for (size_t i = 0; i < size_mha_out; i++) {
-    if (mha_out[i] != expected_count) {
-      throw std::runtime_error("mha task row " + std::to_string(i) + " count " + std::to_string(mha_out[i]) + " != " + std::to_string(expected_count));
-    }
+  if (mha_out != NUM_CLUSTERS) {
+    throw std::runtime_error("mha -> out grid sync count " + std::to_string(mha_out) + " != " + std::to_string(NUM_CLUSTERS));
   }
 }
 
@@ -571,8 +549,7 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
     reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
     B, T, d_model, d_kv,
   };
-
-  // out consumes the mha output
+  
   out::test_params out_test_params{
     reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WO.data_ptr<at::BFloat16>()),

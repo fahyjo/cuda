@@ -9,7 +9,6 @@ namespace util = bench::util;
 namespace tasks::out_residual_norm {
 
 template<uint32_t _GAMMA_PIPE_MBAR_OFFSET, uint32_t _COMPUTE_PIPE_MBAR_OFFSET,
-         uint32_t _LOAD_PIPE_FREE_MBAR_OFFSET, uint32_t _COMPUTE_PIPE_FREE_MBAR_OFFSET, uint32_t _STORE_PIPE_FREE_MBAR_OFFSET,
          uint32_t _MBAR_OFFSET, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
@@ -82,11 +81,6 @@ struct config {
   static constexpr uint32_t TASK_MODE = _TASK_MODE;
   static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
 
-  // global pipe free mbarriers
-  static constexpr uint32_t LOAD_PIPE_FREE_MBAR_OFFSET = _LOAD_PIPE_FREE_MBAR_OFFSET;
-  static constexpr uint32_t COMPUTE_PIPE_FREE_MBAR_OFFSET = _COMPUTE_PIPE_FREE_MBAR_OFFSET;
-  static constexpr uint32_t STORE_PIPE_FREE_MBAR_OFFSET = _STORE_PIPE_FREE_MBAR_OFFSET;
-
   // local totals
   static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + RESIDUAL_PIPE_MBARS;
 };
@@ -139,8 +133,7 @@ void producer_warpgroup(const globals &g,
                         const uint32_t warp_id,
                         const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
                         const uint32_t cluster_id, const uint32_t cta_rank,
-                        uint32_t &global_bitfield,
-                        uint32_t* mha_out_ptr, uint32_t mha_task_row_count) {
+                        uint32_t &global_bitfield) {
   const uint32_t grid_m = g.T / CONFIG::BM;
   const uint32_t grid_n = g.d_model / CONFIG::BN;
   const uint32_t grid_k = g.K / CONFIG::BK;
@@ -160,18 +153,10 @@ void producer_warpgroup(const globals &g,
     constexpr float fraction = 1.0f;
     asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
-    // wait on load pipe free mbarrier
-    const uint32_t load_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_FREE_MBAR_OFFSET;
-    mbarrier_try_wait(load_pipe_free_mbar_addr, 0);
-
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
       const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
       const uint32_t offset_n = (task_n * CONFIG::BN) + (cta_rank * (CONFIG::BN >> 1));
-
-      // wait on task row task-completed count
-      const uint64_t mha_task_row_addr = static_cast<uint64_t>(__cvta_generic_to_global(mha_out_ptr)) + (task_m * sizeof(uint32_t));
-      task_row_try_wait(mha_task_row_addr, mha_task_row_count, 64);
 
       for (int iter_k = 0; iter_k < grid_k; iter_k++) {
         // wait on mma mbarrier
@@ -204,10 +189,6 @@ void producer_warpgroup(const globals &g,
     const uint32_t compute_pipe_addr = __tmem_base_addr;
     const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
 
-    // wait on compute pipe free mbarrier
-    const uint32_t compute_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_FREE_MBAR_OFFSET;
-    mbarrier_try_wait(compute_pipe_free_mbar_addr, 0);
-    
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       // wait on store mbarrier
       const uint32_t store_mbar_addr = compute_pipe_mbar_addr + (compute_pipe_buf_idx * 16) + 8;
@@ -284,10 +265,6 @@ void producer_warpgroup(const globals &g,
 
     const uint32_t residual_pipe_addr = __smem_base_addr + CONFIG::RESIDUAL_PIPE_OFFSET;
     const uint32_t residual_pipe_mbar_addr = __mbar_base_addr + CONFIG::RESIDUAL_PIPE_MBAR_OFFSET;
-
-    // wait on store pipe free mbarrier
-    const uint32_t store_pipe_free_mbar_addr = __mbar_base_addr + CONFIG::STORE_PIPE_FREE_MBAR_OFFSET;
-    mbarrier_try_wait(store_pipe_free_mbar_addr, 0);
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
