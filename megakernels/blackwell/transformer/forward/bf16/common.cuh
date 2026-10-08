@@ -161,6 +161,14 @@ void fma2(float &d0, float &d1, float a0, float a1, const float b0, const float 
 }
 
 __device__ __forceinline__
+void block_break(uint32_t v) {
+  asm volatile("mov.u32 %0, %0;\n" : "+r"(v));
+  while (__builtin_expect(v == 0xFFFFFFFFU, false)) {
+    asm volatile("nanosleep.u32 1000;");
+  }
+}
+
+__device__ __forceinline__
 float ex2_polynomial(float x) {
   constexpr float MAGIC = 12582912.0f;
   constexpr float FLOOR = -100.0f;
