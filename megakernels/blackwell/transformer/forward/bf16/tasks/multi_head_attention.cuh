@@ -6,7 +6,7 @@
 
 namespace util = bench::util;
 
-namespace tasks::mha {
+namespace tasks::multi_head_attention {
 
 template<uint32_t _MBAR_OFFSET, float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP>
 struct config {
