@@ -313,8 +313,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     // mha
     mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
-
-    // mha -> out
+    
     grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     // relinquish registers
