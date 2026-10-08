@@ -455,7 +455,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // create row scale cache policy
     uint64_t row_scale_cache_policy;
     constexpr float row_scale_fraction = 1.0f;
-    asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;\n" : "=l"(row_scale_cache_policy) : "f"(row_scale_fraction));
+    asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(row_scale_cache_policy) : "f"(row_scale_fraction));
 
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
