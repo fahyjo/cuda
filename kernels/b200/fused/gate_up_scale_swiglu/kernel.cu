@@ -136,7 +136,7 @@ void mul2(float &d0, float &d1, const float a0, const float a1, const float b0, 
     ".reg .b64 a, b, d;\n\t"
     "mov.b64 a, {%2, %3};\n\t"
     "mov.b64 b, {%4, %5};\n\t"
-    "mul.f32x2 d, a, b;\n\t"
+    "mul.rn.ftz.f32x2 d, a, b;\n\t"
     "mov.b64 {%0, %1}, d;\n\t"
     "}"
     : "=f"(d0), "=f"(d1)
@@ -152,7 +152,7 @@ void fma2(float &d0, float &d1, const float a0, const float a1, const float b0, 
     "mov.b64 a, {%2, %3};\n\t"
     "mov.b64 b, {%4, %5};\n\t"
     "mov.b64 c, {%6, %7};\n\t"
-    "fma.rn.f32x2 d, a, b, c;\n\t"
+    "fma.rn.ftz.f32x2 d, a, b, c;\n\t"
     "mov.b64 {%0, %1}, d;\n\t"
     "}"
     : "=f"(d0), "=f"(d1)
