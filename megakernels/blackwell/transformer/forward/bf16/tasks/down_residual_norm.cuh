@@ -8,7 +8,8 @@ namespace util = bench::util;
 
 namespace tasks::down_residual_norm {
 
-template<uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
+template<uint32_t _LOAD_PIPE_MBAR_OFFSET, uint32_t _GAMMA_PIPE_MBAR_OFFSET, uint32_t _COMPUTE_PIPE_MBAR_OFFSET,
+         uint32_t _MBAR_OFFSET, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
   // output D tile dims
   static constexpr uint32_t BM = 128;
@@ -34,7 +35,7 @@ struct config {
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
 
   static constexpr uint32_t LOAD_PIPE_MBARS = LOAD_PIPE_DEPTH * 2;
-  static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = 0;
+  static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = _LOAD_PIPE_MBAR_OFFSET;
 
   static constexpr uint32_t A_PARTITION_SIZE = BM * LOAD_TMA_K * sizeof(__nv_bfloat16);
   static constexpr uint32_t B_PARTITION_SIZE = (BN >> 1) * LOAD_TMA_K * sizeof(__nv_bfloat16);
@@ -45,32 +46,35 @@ struct config {
   static constexpr uint32_t COMPUTE_PIPE_OFFSET = 0;
 
   static constexpr uint32_t COMPUTE_PIPE_MBARS = COMPUTE_PIPE_DEPTH * 2;
-  static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
+  static constexpr uint32_t COMPUTE_PIPE_MBAR_OFFSET = _COMPUTE_PIPE_MBAR_OFFSET;
 
   // store config
   static constexpr uint32_t STORE_STAGES = BN / RESIDUAL_LOAD_TMA_K;
 
-  static constexpr uint32_t STORE_BARRIER = 1;
-  static constexpr uint32_t STORE_EXIT_BARRIER = 3;
+  // store warpgroup 0 / 1 barriers
+  static constexpr uint32_t STORE_BARRIER_0 = 1;
+  static constexpr uint32_t STORE_BARRIER_1 = 2;
 
   // residual pipe
   static constexpr uint32_t RESIDUAL_PIPE_DEPTH = 2;
   static constexpr uint32_t RESIDUAL_PIPE_OFFSET = LOAD_PIPE_OFFSET + (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE);
 
   static constexpr uint32_t RESIDUAL_PIPE_MBARS = RESIDUAL_PIPE_DEPTH;
-  static constexpr uint32_t RESIDUAL_PIPE_MBAR_OFFSET = COMPUTE_PIPE_MBAR_OFFSET + (COMPUTE_PIPE_MBARS * 8);
+  static constexpr uint32_t RESIDUAL_PIPE_MBAR_OFFSET = _MBAR_OFFSET;
 
   static constexpr uint32_t RESIDUAL_PIPE_BUFFER_SIZE = BM * RESIDUAL_LOAD_TMA_K * sizeof(float);
   static constexpr uint32_t RESIDUAL_PIPE_BUFFER_WIDTH = RESIDUAL_LOAD_TMA_K * sizeof(float);
 
-  static constexpr uint32_t RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER = 4;
+  // residual pipe buffer 0 / 1 empty barriers
+  static constexpr uint32_t RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0 = 13;
+  static constexpr uint32_t RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1 = 14;
 
   // gamma pipe
   static constexpr uint32_t GAMMA_PIPE_DEPTH = 2;
   static constexpr uint32_t GAMMA_PIPE_OFFSET = RESIDUAL_PIPE_OFFSET + (RESIDUAL_PIPE_DEPTH * RESIDUAL_PIPE_BUFFER_SIZE);
 
   static constexpr uint32_t GAMMA_PIPE_MBARS = GAMMA_PIPE_DEPTH;
-  static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = RESIDUAL_PIPE_MBAR_OFFSET + (RESIDUAL_PIPE_MBARS * 8);
+  static constexpr uint32_t GAMMA_PIPE_MBAR_OFFSET = _GAMMA_PIPE_MBAR_OFFSET;
 
   static constexpr uint32_t GAMMA_PIPE_BUFFER_SIZE = BN * sizeof(__nv_bfloat16);
 
@@ -79,14 +83,8 @@ struct config {
   static constexpr uint32_t TASK_MODE = _TASK_MODE;
   static constexpr uint32_t GROUP_SIZE = _GROUP_SIZE;
 
-  // tmem config
-  static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
-  static constexpr uint32_t TMEM_DEALLOC_MBAR_OFFSET = GAMMA_PIPE_MBAR_OFFSET + (GAMMA_PIPE_MBARS * 8);
-  static constexpr uint32_t TMEM_COLS = 512;
-
-  // totals
-  static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + RESIDUAL_PIPE_MBARS + GAMMA_PIPE_MBARS + TMEM_DEALLOC_MBARS;
-  static constexpr uint32_t SMEM_SIZE = (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE) + (RESIDUAL_PIPE_DEPTH * RESIDUAL_PIPE_BUFFER_SIZE) + (GAMMA_PIPE_DEPTH * GAMMA_PIPE_BUFFER_SIZE);
+  // local totals
+  static constexpr uint32_t MBARS = RESIDUAL_PIPE_MBARS;
 };
 
 struct globals {
@@ -106,36 +104,8 @@ struct globals {
 
 template<typename CONFIG>
 __device__ __forceinline__
-void mbarrier_init() {
-  const uint32_t load_pipe_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_MBAR_OFFSET;
-  const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
+void mbarrier_init(const uint32_t __mbar_base_addr) {
   const uint32_t residual_pipe_mbar_addr = __mbar_base_addr + CONFIG::RESIDUAL_PIPE_MBAR_OFFSET;
-  const uint32_t gamma_pipe_mbar_addr = __mbar_base_addr + CONFIG::GAMMA_PIPE_MBAR_OFFSET;
-  const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
-
-  // initialize load pipe mbarriers
-  #pragma unroll
-  for (int i = 0; i < CONFIG::LOAD_PIPE_DEPTH; i++) {
-    // cta 0 and cta 1 load warps send tma completion signal to cta 0
-    const uint32_t tma_mbar_addr = load_pipe_mbar_addr + (i * 16);
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tma_mbar_addr), "n"(2));
-
-    // cta 0 compute warps send mma completion signal to both cta 0 and cta 1
-    const uint32_t mma_mbar_addr = tma_mbar_addr + 8;
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(mma_mbar_addr), "n"(2));
-  }
-
-  // initialize compute pipe mbarriers
-  #pragma unroll
-  for (int i = 0; i < CONFIG::COMPUTE_PIPE_DEPTH; i++) {
-    // cta 0 compute warps send compute completion signal to both cta 0 and cta 1
-    const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (i * 16);
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(compute_mbar_addr), "n"(1));
-
-    // cta 0 and cta 1 store warpgroup warps send store completion signal to cta 0
-    const uint32_t store_mbar_addr = compute_mbar_addr + 8;
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(store_mbar_addr), "n"(8));
-  }
 
   // initialize residual pipe mbarriers
   #pragma unroll
@@ -144,31 +114,15 @@ void mbarrier_init() {
     const uint32_t tma_mbar_addr = residual_pipe_mbar_addr + (i * 8);
     asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tma_mbar_addr), "n"(1));
   }
-
-  // initialize gamma pipe mbarriers
-  #pragma unroll
-  for (int i = 0; i < CONFIG::GAMMA_PIPE_DEPTH; i++) {
-    // cta 0 / cta 1 store warpgroups send cp.async completion signal to cta 0 / cta 1
-    const uint32_t load_mbar_addr = gamma_pipe_mbar_addr + (i * 8);
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(load_mbar_addr), "n"(1));
-  }
-
-  // initialize tmem dealloc mbarrier
-  asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(tmem_dealloc_mbar_addr), "n"(1));
 }
 
 template<typename CONFIG>
 __device__ __forceinline__
-void producer_warpgroup() {
-  // relinquish registers
-  asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(40));
-
-  uint32_t cluster_id;
-  asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
-
-  uint32_t cta_rank;
-  asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
-
+void producer_warpgroup(const globals &g,
+                        const uint32_t warp_id,
+                        const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
+                        const uint32_t cluster_id, const uint32_t cta_rank,
+                        uint32_t &global_bitfield, uint32_t &global_buf_idx) {
   const uint32_t grid_m = g.T / CONFIG::BM;
   const uint32_t grid_n = g.d_model / CONFIG::BN;
   const uint32_t grid_k = g.K / CONFIG::BK;
@@ -178,9 +132,6 @@ void producer_warpgroup() {
 
   const uint32_t load_pipe_addr = __smem_base_addr + CONFIG::LOAD_PIPE_OFFSET;
   const uint32_t load_pipe_mbar_addr = __mbar_base_addr + CONFIG::LOAD_PIPE_MBAR_OFFSET;
-
-  uint32_t bitfield = 0xFFFF0000;
-  uint32_t buf_idx = 0;
 
   if (warp_id == 0 && elect_thread()) {
     // create cache policy
@@ -196,17 +147,17 @@ void producer_warpgroup() {
 
       for (int iter_k = 0; iter_k < grid_k; iter_k++) {
         // wait on mma mbarrier
-        const uint32_t mma_mbar_addr = load_pipe_mbar_addr + (buf_idx * 16) + 8;
-        mbarrier_try_wait(mma_mbar_addr, (bitfield >> 16) & 0x1);
+        const uint32_t mma_mbar_addr = load_pipe_mbar_addr + (global_buf_idx * 16) + 8;
+        mbarrier_try_wait(mma_mbar_addr, (global_bitfield >> 16) & 0x1);
 
         // cta 0 and cta 1 execute arrive / expect-tx operation on cta 0 tma mbarrier
-        const uint32_t tma_mbar_addr = (load_pipe_mbar_addr + (buf_idx * 16)) & 0xFEFFFFFF;
+        const uint32_t tma_mbar_addr = (load_pipe_mbar_addr + (global_buf_idx * 16)) & 0xFEFFFFFF;
         asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cluster.b64 _, [%0], %1;\n"
                     :: "r"(tma_mbar_addr), "n"(CONFIG::LOAD_PIPE_BUFFER_SIZE) : "memory");
 
         // issue tmas
         // cta 0 and cta 1 execute complete-tx operation on cta 0 tma mbarrier
-        const uint32_t a_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
+        const uint32_t a_partition_addr = load_pipe_addr + (global_buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
         const uint32_t b1_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE;
         const uint32_t b2_partition_addr = b1_partition_addr + CONFIG::B_PARTITION_SIZE;
         asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], %6;\n"
@@ -217,9 +168,9 @@ void producer_warpgroup() {
                     :: "r"(b2_partition_addr), "l"((const void*)&g.w_tmap), "n"(0), "r"(offset_n2), "r"(iter_k), "r"(tma_mbar_addr), "l"(cache_policy) : "memory");
 
         // flip mma phase when cycle through buffers
-        buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
-        if (buf_idx == 0) {
-          bitfield ^= (0x1 << 16);
+        global_buf_idx = (global_buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
+        if (global_buf_idx == 0) {
+          global_bitfield ^= (0x1 << 16);
         }
       }
     }
@@ -231,18 +182,18 @@ void producer_warpgroup() {
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       // wait on store mbarrier
       const uint32_t store_mbar_addr = compute_pipe_mbar_addr + 8;
-      mbarrier_try_wait(store_mbar_addr, (bitfield >> 16) & 0x1);
+      mbarrier_try_wait(store_mbar_addr, (global_bitfield >> 17) & 0x1);
 
       // guarantee all subsequent tcgen05.mma operations are ordered after all prior tcgen05.ld operations
       asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
 
       for (int iter_k = 0; iter_k < grid_k; iter_k++) {
         // wait on tma mbarrier
-        const uint32_t tma_mbar_addr = load_pipe_mbar_addr + (buf_idx * 16);
-        mbarrier_try_wait(tma_mbar_addr, bitfield & 0x1);
+        const uint32_t tma_mbar_addr = load_pipe_mbar_addr + (global_buf_idx * 16);
+        mbarrier_try_wait(tma_mbar_addr, global_bitfield & 0x1);
 
         // issue mma
-        const uint32_t a_partition_addr = load_pipe_addr + (buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
+        const uint32_t a_partition_addr = load_pipe_addr + (global_buf_idx * CONFIG::LOAD_PIPE_BUFFER_SIZE);
         const uint32_t b_partition_addr = a_partition_addr + CONFIG::A_PARTITION_SIZE + (compute_warp_id * CONFIG::B_PARTITION_SIZE);
 
         #pragma unroll
@@ -267,9 +218,9 @@ void producer_warpgroup() {
                     :: "r"(mma_mbar_addr), "h"(cta_mask) : "memory");
 
         // flip tma phase when cycle through buffers
-        buf_idx = (buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
-        if (buf_idx == 0) {
-          bitfield ^= 0x1;
+        global_buf_idx = (global_buf_idx + 1) % CONFIG::LOAD_PIPE_DEPTH;
+        if (global_buf_idx == 0) {
+          global_bitfield ^= 0x1;
         }
       }
 
@@ -280,7 +231,7 @@ void producer_warpgroup() {
                   :: "r"(compute_mbar_addr), "h"(cta_mask) : "memory");
 
       // flip store phase
-      bitfield ^= (0x1 << 16);
+      global_bitfield ^= (0x1 << 17);
     }
   } else if (warp_id == 3 && elect_thread()) {
     // create cache policy
@@ -301,7 +252,7 @@ void producer_warpgroup() {
         #pragma unroll
         for (int buf_idx = 0; buf_idx < CONFIG::RESIDUAL_PIPE_DEPTH; buf_idx++) {
           // wait on store warpgroup buffer empty barrier
-          const uint32_t barrier = CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER + buf_idx;
+          const uint32_t barrier = (buf_idx == 0) ? CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0 : CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1;
           asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(barrier), "n"(WARP_SIZE + WARPGROUP_SIZE) : "memory");
 
           // cta 0 / cta 1 execute arrive / expect-tx operation on cta 0 / cta 1 tma mbarrier
@@ -318,27 +269,24 @@ void producer_warpgroup() {
         }
       }
     }
+
+    // consume the store warpgroups' final barrier arrivals so the residual pipe buffer empty barriers are left clean
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0), "n"(WARP_SIZE + WARPGROUP_SIZE) : "memory");
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1), "n"(WARP_SIZE + WARPGROUP_SIZE) : "memory");
   }
 }
 
 template<typename CONFIG>
 __device__ __forceinline__
-void store_warpgroup() {
-  // request registers
-  asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(232));
-
-  uint32_t cluster_id;
-  asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
-
-  uint32_t cta_rank;
-  asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
-
-  uint32_t lane_id;
-  asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
-
+void store_warpgroup(const globals &g,
+                     const uint32_t warpgroup_id, const uint32_t warp_id,
+                     const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
+                     const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id,
+                     uint32_t &global_bitfield) {
   const uint32_t store_warpgroup_id = warpgroup_id - 1;
   const uint32_t store_warp_id = warp_id % 4;
   const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
+  const uint32_t store_barrier = (store_warpgroup_id == 0) ? CONFIG::STORE_BARRIER_0 : CONFIG::STORE_BARRIER_1;
 
   const uint32_t grid_m = g.T / CONFIG::BM;
   const uint32_t grid_n = g.d_model / CONFIG::BN;
@@ -358,12 +306,11 @@ void store_warpgroup() {
   const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET + (store_warpgroup_id * 16);
   const uint32_t residual_pipe_mbar_addr = __mbar_base_addr + CONFIG::RESIDUAL_PIPE_MBAR_OFFSET + (store_warpgroup_id * 8);
   const uint32_t gamma_pipe_mbar_addr = __mbar_base_addr + CONFIG::GAMMA_PIPE_MBAR_OFFSET + (store_warpgroup_id * 8);
-  const uint32_t tmem_dealloc_mbar_addr = __mbar_base_addr + CONFIG::TMEM_DEALLOC_MBAR_OFFSET;
 
   uint32_t bitfield = 0xFFFF0000;
 
   // arrive on residual buffer empty barrier
-  const uint32_t residual_pipe_buffer_empty_barrier = CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER + store_warpgroup_id;
+  const uint32_t residual_pipe_buffer_empty_barrier = (store_warpgroup_id == 0) ? CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0 : CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1;
   asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(residual_pipe_buffer_empty_barrier), "n"(WARP_SIZE + WARPGROUP_SIZE) : "memory");
 
   for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
@@ -376,7 +323,7 @@ void store_warpgroup() {
     const uint64_t z_row_addr = z_base_addr + ((uint64_t(offset_m) * g.d_model + offset_n) * sizeof(__nv_bfloat16));
 
     // guarantee gamma buffer is empty
-    asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(CONFIG::STORE_BARRIER + store_warpgroup_id), "n"(WARPGROUP_SIZE) : "memory");
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(store_barrier), "n"(WARPGROUP_SIZE) : "memory");
 
     // load gamma (gmem -> smem)
     if (store_warp_id == 0 && elect_thread()) {
@@ -399,11 +346,11 @@ void store_warpgroup() {
 
     // wait on gamma load mbarrier
     const uint32_t load_mbar_addr = gamma_pipe_mbar_addr;
-    mbarrier_try_wait(load_mbar_addr, (bitfield >> 2) & 0x1);
+    mbarrier_try_wait(load_mbar_addr, (global_bitfield >> 2) & 0x1);
 
     // wait on compute mbarrier
     const uint32_t compute_mbar_addr = compute_pipe_mbar_addr;
-    mbarrier_try_wait(compute_mbar_addr, bitfield & 0x1);
+    mbarrier_try_wait(compute_mbar_addr, (global_bitfield >> 1) & 0x1);
 
     // guarantee all subsequent tcgen05.ld operations are ordered after all prior tcgen05.mma operations
     asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
@@ -534,29 +481,155 @@ void store_warpgroup() {
     }
 
     // flip compute phase
-    bitfield ^= 0x1;
+    global_bitfield ^= (0x1 << 1);
 
     // flip gamma load phase
-    bitfield ^= (0x1 << 2);
+    global_bitfield ^= (0x1 << 2);
 
     // store tile-local, row-wise, squared-sum
     const uint64_t ss_addr = ss_base_addr + (((tile_id * CONFIG::BM) + store_lane_id) * sizeof(float));
     asm volatile("st.global.L1::no_allocate.f32 [%0], %1;\n" :: "l"(ss_addr), "f"(ss));
   }
+}
 
-  // guarantee store warpgroup 0 and store warpgroup 1 are finished with tmem
-  asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::STORE_EXIT_BARRIER), "n"(2 * WARPGROUP_SIZE) : "memory");
+template<typename CONFIG>
+struct benchmark {
+  size_t size_x;
+  size_t size_w;
+  size_t size_r;
+  size_t size_gamma;
+  size_t size_rs;
+  size_t size_z;
+  size_t size_ss;
 
-  if (store_warpgroup_id == 0 && store_warp_id == 0) {
-    // cta 0 and cta 1 execute mbarrier arrive operation on peer tmem dealloc mbarrier
-    if (elect_thread()) {
-      asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(tmem_dealloc_mbar_addr ^ (1 << 24)) : "memory");
+  std::vector<__nv_bfloat16*> x_ptrs;
+  std::vector<__nv_bfloat16*> w_ptrs;
+  std::vector<float*> r_ptrs;
+  std::vector<__nv_bfloat16*> gamma_ptrs;
+  std::vector<float*> rs_ptrs;
+  std::vector<__nv_bfloat16*> z_ptrs;
+  std::vector<float*> ss_ptrs;
+
+  __host__
+  size_t cache_footprint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+    size_x = size_t(B) * T * d_mlp;
+    size_w = size_t(d_mlp) * d_model;
+    size_r = size_t(B) * T * d_model;
+    size_gamma = size_t(d_model);
+    size_rs = size_t(B) * T * d_model;
+    size_z = size_t(B) * T * d_model;
+    size_ss = (size_t(B) * T * d_model) / CONFIG::BN;
+
+    return ((size_x + size_w + size_z + size_gamma) * sizeof(__nv_bfloat16)) + ((size_r + size_rs + size_ss) * sizeof(float));
+  }
+
+  __host__
+  void allocate_device_memory(size_t buf_count) {
+    x_ptrs.resize(buf_count);
+    w_ptrs.resize(buf_count);
+    r_ptrs.resize(buf_count);
+    gamma_ptrs.resize(buf_count);
+    rs_ptrs.resize(buf_count);
+    z_ptrs.resize(buf_count);
+    ss_ptrs.resize(buf_count);
+
+    for (size_t i = 0; i < buf_count; i++) {
+      CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&w_ptrs[i], size_w * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&r_ptrs[i], size_r * sizeof(float)));
+      CHECK_CUDA(cudaMalloc(&gamma_ptrs[i], size_gamma * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&rs_ptrs[i], size_rs * sizeof(float)));
+      CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&ss_ptrs[i], size_ss * sizeof(float)));
+    }
+  }
+
+  __host__
+  void initialize_device_memory(size_t buf_count, uint64_t seed, size_t seed_offset) {
+    for (size_t i = 0; i < buf_count; i++) {
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100 + seed_offset, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, seed + i * 100 + seed_offset + 1, -1.0f, 1.0f);
+      util::fill<float, util::FillMode::UNIFORM>(r_ptrs[i], size_r, seed + i * 100 + seed_offset + 2, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, seed + i * 100 + seed_offset + 3, 0.02f, 0.08f);
+      util::fill<float, util::FillMode::CONSTANT>(rs_ptrs[i], size_rs, 0.0f);
+      util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
+      util::fill<float, util::FillMode::CONSTANT>(ss_ptrs[i], size_ss, 0.0f);
+    }
+  }
+
+  __host__
+  std::vector<globals> prepare_kernel_inputs(size_t buf_count, uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+    constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+    std::vector<CUtensorMap> x_tmaps(buf_count);
+    std::vector<CUtensorMap> w_tmaps(buf_count);
+    std::vector<CUtensorMap> r_tmaps(buf_count);
+
+    for (size_t i = 0; i < buf_count; i++) {
+      init_3d_tensor_map2<__nv_bfloat16, CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmaps[i], x_ptrs[i], B * T, d_mlp);
+      init_3d_tensor_map2<__nv_bfloat16, W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&w_tmaps[i], w_ptrs[i], d_model, d_mlp);
+      init_3d_tensor_map2<float, CONFIG::BM, CONFIG::RESIDUAL_LOAD_TMA_K, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_FLOAT32, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&r_tmaps[i], r_ptrs[i], B * T, d_model);
     }
 
-    // deallocate tmem
-    mbarrier_try_wait(tmem_dealloc_mbar_addr, 0);
-    asm volatile("tcgen05.dealloc.cta_group::2.sync.aligned.b32 %0, %1;\n" :: "r"(__tmem_base_addr), "n"(CONFIG::TMEM_COLS));
+    std::vector<globals> g;
+    for (size_t i = 0; i < buf_count; i++) {
+      g.push_back(globals{x_tmaps[i], w_tmaps[i], r_tmaps[i], B * T, d_model, d_mlp, gamma_ptrs[i], rs_ptrs[i], z_ptrs[i], ss_ptrs[i]});
+    }
+
+    return g;
   }
-}
+
+  __host__
+  uint64_t flops(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+    return uint64_t(2) * B * T * d_model * d_mlp;
+  }
+
+  __host__
+  void clean_up(size_t buf_count) {
+    for (size_t i = 0; i < buf_count; i++) {
+      CHECK_CUDA(cudaFree(x_ptrs[i]));
+      CHECK_CUDA(cudaFree(w_ptrs[i]));
+      CHECK_CUDA(cudaFree(r_ptrs[i]));
+      CHECK_CUDA(cudaFree(gamma_ptrs[i]));
+      CHECK_CUDA(cudaFree(rs_ptrs[i]));
+      CHECK_CUDA(cudaFree(z_ptrs[i]));
+      CHECK_CUDA(cudaFree(ss_ptrs[i]));
+    }
+  }
+};
+
+struct test_params {
+  __nv_bfloat16* x_ptr;
+  __nv_bfloat16* w_ptr;
+  float* r_ptr;
+  __nv_bfloat16* gamma_ptr;
+  float* rs_ptr;
+  __nv_bfloat16* z_ptr;
+  float* ss_ptr;
+  uint32_t B;
+  uint32_t T;
+  uint32_t d_model;
+  uint32_t d_mlp;
+};
+
+template<typename CONFIG>
+struct test {
+  __host__ globals prepare_kernel_inputs(test_params &params) {
+    const uint32_t rows = params.B * params.T;
+
+    // prepare kernel inputs
+    CUtensorMap x_tmap;
+    init_3d_tensor_map2<__nv_bfloat16, CONFIG::BM, CONFIG::LOAD_TMA_K, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&x_tmap, params.x_ptr, rows, params.d_mlp);
+
+    constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
+    CUtensorMap w_tmap;
+    init_3d_tensor_map2<__nv_bfloat16, W_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&w_tmap, params.w_ptr, params.d_model, params.d_mlp);
+
+    CUtensorMap r_tmap;
+    init_3d_tensor_map2<float, CONFIG::BM, CONFIG::RESIDUAL_LOAD_TMA_K, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_FLOAT32, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&r_tmap, params.r_ptr, rows, params.d_model);
+
+    globals g{x_tmap, w_tmap, r_tmap, rows, params.d_model, params.d_mlp, params.gamma_ptr, params.rs_ptr, params.z_ptr, params.ss_ptr};
+    return g;
+  }
+};
 
 }
