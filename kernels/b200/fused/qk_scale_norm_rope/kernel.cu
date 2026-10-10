@@ -475,6 +475,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
     constexpr float fraction = 1.0f;
     asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
+    // create rope table cache policy: every q/k column tile of a row block re-reads the same rope rows, so keep them in l2
+    uint64_t rope_cache_policy;
+    asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(rope_cache_policy) : "f"(fraction));
+
     for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
       const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n >> 1);
       const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
@@ -498,10 +502,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
         #pragma unroll
         for (int i = 0; i < CONFIG::ROPE_K; i += 8) {
           const uint32_t offset = i * sizeof(float);
-          asm volatile("ld.global.nc.L1::evict_last.v8.f32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8];\n"
+          asm volatile("ld.global.nc.L1::evict_last.L2::cache_hint.v8.f32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8], %9;\n"
                       : "=f"(rope[0][i]),   "=f"(rope[0][i+1]), "=f"(rope[0][i+2]), "=f"(rope[0][i+3]),
                         "=f"(rope[0][i+4]), "=f"(rope[0][i+5]), "=f"(rope[0][i+6]), "=f"(rope[0][i+7])
-                      : "l"(rope_addr + offset));
+                      : "l"(rope_addr + offset), "l"(rope_cache_policy));
         }
 
         // wait on compute mbarrier
@@ -589,10 +593,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
           #pragma unroll
           for (int i = 0; i < CONFIG::ROPE_K; i += 8) {
             const uint32_t rope_offset = (offset + CONFIG::ROPE_K + i) * sizeof(float);
-            asm volatile("ld.global.nc.L1::evict_last.v8.f32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8];\n"
+            asm volatile("ld.global.nc.L1::evict_last.L2::cache_hint.v8.f32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8], %9;\n"
                         : "=f"(rope[(iter_stage + 1) & 1][i]),   "=f"(rope[(iter_stage + 1) & 1][i+1]), "=f"(rope[(iter_stage + 1) & 1][i+2]), "=f"(rope[(iter_stage + 1) & 1][i+3]),
                           "=f"(rope[(iter_stage + 1) & 1][i+4]), "=f"(rope[(iter_stage + 1) & 1][i+5]), "=f"(rope[(iter_stage + 1) & 1][i+6]), "=f"(rope[(iter_stage + 1) & 1][i+7])
-                        : "l"(rope_addr + rope_offset));
+                        : "l"(rope_addr + rope_offset), "l"(rope_cache_policy));
           }
 
           // apply rms factor
@@ -645,10 +649,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
             #pragma unroll
             for (int i = 0; i < CONFIG::ROPE_K; i += 8) {
               const uint32_t rope_offset = (offset + CONFIG::ROPE_K + i) * sizeof(float);
-              asm volatile("ld.global.nc.L1::evict_last.v8.f32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8];\n"
+              asm volatile("ld.global.nc.L1::evict_last.L2::cache_hint.v8.f32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8], %9;\n"
                           : "=f"(rope[(iter_stage + 1) & 1][i]),   "=f"(rope[(iter_stage + 1) & 1][i+1]), "=f"(rope[(iter_stage + 1) & 1][i+2]), "=f"(rope[(iter_stage + 1) & 1][i+3]),
                             "=f"(rope[(iter_stage + 1) & 1][i+4]), "=f"(rope[(iter_stage + 1) & 1][i+5]), "=f"(rope[(iter_stage + 1) & 1][i+6]), "=f"(rope[(iter_stage + 1) & 1][i+7])
-                          : "l"(rope_addr + rope_offset));
+                          : "l"(rope_addr + rope_offset), "l"(rope_cache_policy));
             }
           }
 
