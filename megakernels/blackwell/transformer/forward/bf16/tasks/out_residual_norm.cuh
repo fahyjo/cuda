@@ -550,17 +550,19 @@ struct benchmark {
   }
 
   __host__
-  void allocate_device_memory(size_t buf_count, const std::vector<__nv_bfloat16*> &_x_ptrs, const std::vector<float*> &_r_ptrs) {
-    x_ptrs = _x_ptrs;
+  void allocate_device_memory(size_t buf_count) {
+    x_ptrs.resize(buf_count);
     w_ptrs.resize(buf_count);
-    r_ptrs = _r_ptrs;
+    r_ptrs.resize(buf_count);
     gamma_ptrs.resize(buf_count);
     rs_ptrs.resize(buf_count);
     z_ptrs.resize(buf_count);
     ss_ptrs.resize(buf_count);
 
     for (size_t i = 0; i < buf_count; i++) {
+      CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&w_ptrs[i], size_w * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&r_ptrs[i], size_r * sizeof(float)));
       CHECK_CUDA(cudaMalloc(&gamma_ptrs[i], size_gamma * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&rs_ptrs[i], size_rs * sizeof(float)));
       CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
@@ -571,8 +573,10 @@ struct benchmark {
   __host__
   void initialize_device_memory(size_t buf_count, uint64_t seed, size_t seed_offset) {
     for (size_t i = 0; i < buf_count; i++) {
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, seed + i * 100 + seed_offset, -1.0f, 1.0f);
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, seed + i * 100 + seed_offset + 1, 0.02f, 0.08f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100 + seed_offset, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, seed + i * 100 + seed_offset + 1, -1.0f, 1.0f);
+      util::fill<float, util::FillMode::UNIFORM>(r_ptrs[i], size_r, seed + i * 100 + seed_offset + 2, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptrs[i], size_gamma, seed + i * 100 + seed_offset + 3, 0.02f, 0.08f);
       util::fill<float, util::FillMode::CONSTANT>(rs_ptrs[i], size_rs, 0.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
       util::fill<float, util::FillMode::CONSTANT>(ss_ptrs[i], size_ss, 0.0f);
@@ -608,7 +612,9 @@ struct benchmark {
   __host__
   void clean_up(size_t buf_count) {
     for (size_t i = 0; i < buf_count; i++) {
+      CHECK_CUDA(cudaFree(x_ptrs[i]));
       CHECK_CUDA(cudaFree(w_ptrs[i]));
+      CHECK_CUDA(cudaFree(r_ptrs[i]));
       CHECK_CUDA(cudaFree(gamma_ptrs[i]));
       CHECK_CUDA(cudaFree(rs_ptrs[i]));
       CHECK_CUDA(cudaFree(z_ptrs[i]));
