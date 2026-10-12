@@ -12,13 +12,13 @@ static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 4;
 static constexpr uint32_t CLUSTER_SIZE = 2;
 static constexpr uint32_t NUM_CLUSTERS = 74;
 
-template<float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP>
+template<float _RESCALE_THRESHOLD, uint32_t _APPROX_PERCENT, uint32_t _HEADS_PER_GROUP, uint32_t _GQA_RATIO>
 struct config {
   // head dim
   static constexpr uint32_t D = 128;
 
   // gqa config
-  static constexpr uint32_t GQA_RATIO = 4;
+  static constexpr uint32_t GQA_RATIO = _GQA_RATIO;
   static constexpr uint32_t HEADS_PER_GROUP = _HEADS_PER_GROUP;
 
   // tma swizzle dims
@@ -3122,6 +3122,11 @@ template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
 __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
   const uint32_t h = d_model / CONFIG::D;
   const uint32_t h_kv = d_kv / CONFIG::D;
+  if (h != CONFIG::GQA_RATIO * h_kv) {
+    std::cerr << "GQA ratio mismatch: config GQA_RATIO = " << CONFIG::GQA_RATIO << ", but d_model / d_kv give "
+              << h << " q heads / " << h_kv << " kv heads" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
   std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", Head Dimension: " << CONFIG::D
             << ", Q Heads: " << h << ", KV Heads: " << h_kv  << std::endl;
 
@@ -3275,9 +3280,15 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
 
 __host__
 int main() {
-  benchmark<config<8.0f, 10, 32>, 3000, 1500>(2, 8192, 4096, 1024);
-  // benchmark<config<8.0f, 10, 32>, 790, 395>(2, 16384, 4096, 1024);
-  // benchmark<config<8.0f, 10, 16>, 192, 96>(2, 32768, 4096, 1024);
+  benchmark<config<8.0f, 10, 32, 4>, 3000, 1500>(2, 8192, 4096, 1024);
+  // benchmark<config<8.0f, 10, 32, 4>, 790, 395>(2, 16384, 4096, 1024);
+  // benchmark<config<8.0f, 10, 16, 4>, 192, 96>(2, 32768, 4096, 1024);
+  // benchmark<config<8.0f, 10, 4, 4>, 64, 32>(2, 65536, 4096, 1024);
+
+  // benchmark<config<8.0f, 10, 8, 1>, 3000, 1500>(2, 8192, 4096, 4096);
+  // benchmark<config<8.0f, 10, 4, 1>, 790, 395>(2, 16384, 4096, 4096);
+  // benchmark<config<8.0f, 10, 2, 1>, 192, 96>(2, 32768, 4096, 4096);
+  // benchmark<config<8.0f, 10, 2, 1>, 64, 32>(2, 65536, 4096, 4096);
 }
 
 #else
@@ -3290,6 +3301,8 @@ __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_
                    uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, cudaStream_t stream) {
   const uint32_t h = d_model / CONFIG::D;
   const uint32_t h_kv = d_kv / CONFIG::D;
+  TORCH_CHECK(h == CONFIG::GQA_RATIO * h_kv, "GQA ratio mismatch: config GQA_RATIO = ", CONFIG::GQA_RATIO,
+              ", but d_model / d_kv give ", h, " q heads / ", h_kv, " kv heads");
 
   // prepare kernel inputs
   CUtensorMap q_tmap;
@@ -3328,12 +3341,12 @@ __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_
 __host__
 void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
-  test<config<8.0f, 10, 32>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
-                             reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-                             B, T, d_model, d_kv,
-                             at::cuda::getCurrentCUDAStream());
+  test<config<8.0f, 10, 16, 4>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+                                reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
+                                reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
+                                reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+                                B, T, d_model, d_kv,
+                                at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
