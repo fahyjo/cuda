@@ -629,8 +629,9 @@ struct test_params {
   float* r_ptr;
   __nv_bfloat16* gamma_ptr;
   float* rs_ptr;
-  __nv_bfloat16* z_ptr;
   float* ss_ptr;
+  __nv_bfloat16* z_ptr;
+  
   uint32_t B;
   uint32_t T;
   uint32_t d_model;

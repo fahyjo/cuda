@@ -796,14 +796,15 @@ __host__ void gate_test(gate::test_params &gate_test_params, cudaStream_t stream
 }
 
 __host__
-void gate_test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& Z, const at::Tensor& ROW_SCALE,
+void gate_test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, const at::Tensor& ROW_SCALE,
+                          at::Tensor& Z,
                           uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   gate::test_params gate_test_params{
     reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
     ROW_SCALE.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
     B, T, d_model, d_mlp,
   };
 
@@ -836,7 +837,7 @@ __host__ void down_test(down::test_params &down_test_params, cudaStream_t stream
 
 __host__
 void down_test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Tensor& R, const at::Tensor& GAMMA,
-                          at::Tensor& RS, at::Tensor& Z, at::Tensor& SS,
+                          at::Tensor& RS, at::Tensor& SS, at::Tensor& Z,
                           uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   down::test_params down_test_params{
     reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
@@ -844,8 +845,8 @@ void down_test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Te
     R.data_ptr<float>(),
     reinterpret_cast<__nv_bfloat16*>(GAMMA.data_ptr<at::BFloat16>()),
     RS.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
     SS.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
     B, T, d_model, d_mlp,
   };
 
@@ -891,27 +892,28 @@ __host__ void gate_down_test(gate::test_params &gate_test_params, down::test_par
 }
 
 __host__
-void gate_down_test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, at::Tensor& H, const at::Tensor& ROW_SCALE,
+void gate_down_test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, const at::Tensor& ROW_SCALE,
+                               at::Tensor& Z1,
                                const at::Tensor& WD, const at::Tensor& R, const at::Tensor& GAMMA,
-                               at::Tensor& RS, at::Tensor& Z, at::Tensor& SS,
+                               at::Tensor& RS, at::Tensor& SS, at::Tensor& Z2,
                                uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
   gate::test_params gate_test_params{
     reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(H.data_ptr<at::BFloat16>()),
     ROW_SCALE.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
     B, T, d_model, d_mlp,
   };
 
   down::test_params down_test_params{
-    reinterpret_cast<__nv_bfloat16*>(H.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WD.data_ptr<at::BFloat16>()),
     R.data_ptr<float>(),
     reinterpret_cast<__nv_bfloat16*>(GAMMA.data_ptr<at::BFloat16>()),
     RS.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
     SS.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(Z2.data_ptr<at::BFloat16>()),
     B, T, d_model, d_mlp,
   };
 
@@ -1000,20 +1002,22 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"));
 
   m.def("gate_test_entrypoint", &gate_test_entrypoint,
-        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("Z"), pybind11::arg("ROW_SCALE"),
+        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("ROW_SCALE"),
+        pybind11::arg("Z"),
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"));
 
   m.def("down_test_entrypoint", &down_test_entrypoint,
         pybind11::arg("X"), pybind11::arg("W"), pybind11::arg("R"), pybind11::arg("GAMMA"),
-        pybind11::arg("RS"), pybind11::arg("Z"), pybind11::arg("SS"),
+        pybind11::arg("RS"), pybind11::arg("SS"), pybind11::arg("Z"),
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"));
 
   m.def("gate_down_test_entrypoint", &gate_down_test_entrypoint,
         // gate test params
-        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("H"), pybind11::arg("ROW_SCALE"),
+        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("ROW_SCALE"),
+        pybind11::arg("Z1"),
         // down test params
         pybind11::arg("WD"), pybind11::arg("R"), pybind11::arg("GAMMA"),
-        pybind11::arg("RS"), pybind11::arg("Z"), pybind11::arg("SS"),
+        pybind11::arg("RS"), pybind11::arg("SS"), pybind11::arg("Z2"),
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"));
 
   m.def("test_entrypoint", &test_entrypoint,
