@@ -515,11 +515,11 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
     util::fill<uint32_t, util::FillMode::CONSTANT>(gate_down_ptrs[i], 1, 0.0f);
   }
 
-  qkv_bench.initialize_device_memory(buf_count, B, T, seed, 20);
-  mha_bench.initialize_device_memory(buf_count, seed, 1);
-  out_bench.initialize_device_memory(buf_count, seed, 30);
-  gate_bench.initialize_device_memory(buf_count, seed, 6);
-  down_bench.initialize_device_memory(buf_count, seed, 10);
+  qkv_bench.initialize_device_memory(buf_count, B, T, seed + 10);
+  mha_bench.initialize_device_memory(buf_count, seed + 20);
+  out_bench.initialize_device_memory(buf_count, seed + 30);
+  gate_bench.initialize_device_memory(buf_count, seed + 40);
+  down_bench.initialize_device_memory(buf_count, seed + 50);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 

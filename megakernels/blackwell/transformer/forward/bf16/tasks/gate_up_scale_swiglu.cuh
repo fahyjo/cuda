@@ -568,13 +568,13 @@ struct benchmark {
   }
 
   __host__
-  void initialize_device_memory(size_t buf_count, uint64_t seed, size_t seed_offset) {
+  void initialize_device_memory(size_t buf_count, uint64_t seed) {
     for (size_t i = 0; i < buf_count; i++) {
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100 + seed_offset, -1.0f, 1.0f);
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wg_ptrs[i], size_wg, seed + i * 100 + seed_offset + 1, -1.0f, 1.0f);
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wu_ptrs[i], size_wu, seed + i * 100 + seed_offset + 2, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wg_ptrs[i], size_wg, seed + i * 100 + 1, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wu_ptrs[i], size_wu, seed + i * 100 + 2, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
-      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + seed_offset + 3, 0.02f, 0.08f);
+      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + 3, 0.02f, 0.08f);
     }
   }
 

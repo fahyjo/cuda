@@ -2875,11 +2875,11 @@ struct benchmark {
   }
 
   __host__
-  void initialize_device_memory(size_t buf_count, uint64_t seed, size_t seed_offset) {
+  void initialize_device_memory(size_t buf_count, uint64_t seed) {
     for (size_t i = 0; i < buf_count; i++) {
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(q_ptrs[i], size_qo, seed + i * 100 + seed_offset, -1.0f, 1.0f);
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(k_ptrs[i], size_kv, seed + i * 100 + seed_offset + 1, -1.0f, 1.0f);
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(v_ptrs[i], size_kv, seed + i * 100 + seed_offset + 2, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(q_ptrs[i], size_qo, seed + i * 100, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(k_ptrs[i], size_kv, seed + i * 100 + 1, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(v_ptrs[i], size_kv, seed + i * 100 + 2, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(o_ptrs[i], size_qo, 0.0f);
     }
   }

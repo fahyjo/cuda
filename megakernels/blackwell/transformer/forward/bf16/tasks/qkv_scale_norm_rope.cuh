@@ -717,19 +717,19 @@ struct benchmark {
   }
 
   __host__
-  void initialize_device_memory(size_t buf_count, uint32_t B, uint32_t T, uint64_t seed, size_t seed_offset) {
+  void initialize_device_memory(size_t buf_count, uint32_t B, uint32_t T, uint64_t seed) {
     for (size_t i = 0; i < buf_count; i++) {
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100 + seed_offset, -1.0f, 1.0f);
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, seed + i * 100 + seed_offset + 1, -1.0f, 1.0f);
-      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + seed_offset + 2, 0.02f, 0.08f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, seed + i * 100 + 1, -1.0f, 1.0f);
+      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + 2, 0.02f, 0.08f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
     }
 
     // init gamma
     __nv_bfloat16* gamma_ptr;
     CHECK_CUDA(cudaMalloc(&gamma_ptr, 2 * CONFIG::HEAD_DIM * sizeof(__nv_bfloat16)));
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptr, CONFIG::HEAD_DIM, seed + seed_offset + 3, 0.02f, 0.08f);
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptr + CONFIG::HEAD_DIM, CONFIG::HEAD_DIM, seed + seed_offset + 4, 0.02f, 0.08f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptr, CONFIG::HEAD_DIM, seed + 3, 0.02f, 0.08f);
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(gamma_ptr + CONFIG::HEAD_DIM, CONFIG::HEAD_DIM, seed + 4, 0.02f, 0.08f);
     CHECK_CUDA(cudaDeviceSynchronize());
 
     std::vector<__nv_bfloat16> gamma_host(2 * CONFIG::HEAD_DIM);
