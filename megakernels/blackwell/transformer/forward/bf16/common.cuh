@@ -72,6 +72,27 @@ void grid_sync(uint32_t* grid_sync_ptr, const uint32_t target, const uint32_t wa
 }
 
 __device__ __forceinline__
+void grid_sync_thread(uint32_t* grid_sync_ptr, const uint32_t target, const uint32_t warp_id, const uint32_t cta_rank) {
+  // cluster sync
+  asm volatile("barrier.cluster.arrive.release.aligned;\n" ::: "memory");
+  asm volatile("barrier.cluster.wait.acquire.aligned;\n" ::: "memory");
+
+  // every cluster has finished the previous task
+  if (cta_rank == 0 && warp_id == 0) {
+    const uint64_t grid_sync_addr = static_cast<uint64_t>(__cvta_generic_to_global(grid_sync_ptr));
+    asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(grid_sync_addr), "n"(1u) : "memory");
+    task_row_try_wait(grid_sync_addr, target, 64);
+  }
+
+  // cluster sync
+  asm volatile("barrier.cluster.arrive.release.aligned;\n" ::: "memory");
+  asm volatile("barrier.cluster.wait.acquire.aligned;\n" ::: "memory");
+
+  // order the previous task's global writes before this thread's subsequent async proxy reads
+  asm volatile("fence.proxy.async.global;\n" ::: "memory");
+}
+
+__device__ __forceinline__
 float tanhh(const float x) {
   float y;
   asm("tanh.approx.f32 %0, %1;" : "=f"(y) : "f"(x));

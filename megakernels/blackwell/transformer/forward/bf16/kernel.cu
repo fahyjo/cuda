@@ -3,12 +3,11 @@
 #include <iostream>
 #include "common.cuh"
 #include "macros.cuh"
-#include "timeline.cuh"
-#include "tasks/qkv_scale_norm_rope.cuh"
+#include "tasks/down_residual_norm.cuh"
+#include "tasks/gate_up_scale_swiglu.cuh"
 #include "tasks/multi_head_attention.cuh"
 #include "tasks/out_residual_norm.cuh"
-#include "tasks/gate_up_scale_swiglu.cuh"
-#include "tasks/down_residual_norm.cuh"
+#include "tasks/qkv_scale_norm_rope.cuh"
 #include "util.cuh"
 
 namespace qkv = tasks::qkv_scale_norm_rope;
@@ -369,11 +368,21 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     // out::producer_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield);
 
-    gate::producer_warpgroup<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
-
-    grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
-
-    down::producer_warpgroup<typename CONFIG::DOWN>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
+    if (warp_id == 0 && elect_thread()) {
+      // load warp
+      gate::load_warp<typename CONFIG::GATE>(g.gate_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
+      grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      down::load_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
+    } else if (cta_rank == 0 && (warp_id == 1 || warp_id == 2) && elect_thread()) {
+      // compute warps
+      gate::compute_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
+      grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      down::compute_warp<typename CONFIG::DOWN>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
+    } else if (warp_id == 3 && elect_thread()) {
+      // residual warp
+      grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      down::residual_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
+    }
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
     // asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
@@ -407,12 +416,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
     //   out::store_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
     // }
 
-    // gate
     gate::store_warpgroup<typename CONFIG::GATE>(g.gate_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
-
     grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
-
-    // down
     down::store_warpgroup<typename CONFIG::DOWN>(g.down_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
 
     // post-out sync
@@ -451,7 +456,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
 
-    // after the 24 relinquish, so warpgroups 1 / 2 can take their registers before the cluster barrier
     uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
@@ -524,7 +528,8 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::vector<mha::globals> mha_globals = mha_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv);
   std::vector<out::globals> out_globals = out_bench.prepare_kernel_inputs(buf_count, B, T, d_model);
   std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp);
-  std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp);
+  // std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, down_bench.x_ptrs);
+  std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, gate_bench.z_ptrs);
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
@@ -554,15 +559,6 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   dim3 grid(NUM_CLUSTERS);
   dim3 block(CTA_SIZE);
   util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
-
-#ifdef TIMELINE
-  // per-cta event timeline, overwritten by every launch (holds the final benchmark launch)
-  constexpr size_t timeline_ctas = NUM_CLUSTERS * CLUSTER_SIZE;
-  uint64_t* timeline_dev;
-  CHECK_CUDA(cudaMalloc(&timeline_dev, timeline_ctas * timeline::COUNT * sizeof(uint64_t)));
-  CHECK_CUDA(cudaMemset(timeline_dev, 0, timeline_ctas * timeline::COUNT * sizeof(uint64_t)));
-  CHECK_CUDA(cudaMemcpyToSymbol(timeline_ptr, &timeline_dev, sizeof(timeline_dev)));
-#endif
 
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
@@ -623,11 +619,6 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
   std::cout << "Average Throughput: " << tflops << " TFLOP/s" << std::endl << std::endl;
-
-#ifdef TIMELINE
-  report_timeline(timeline_dev, timeline_ctas);
-  CHECK_CUDA(cudaFree(timeline_dev));
-#endif
 
   // clean up
   CHECK_CUDA(cudaEventDestroy(start));
@@ -869,8 +860,7 @@ __host__ void gate_down_test(gate::test_params &gate_test_params, down::test_par
   // prepare kernel inputs
   gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
   down::globals down_globals = down_test.prepare_kernel_inputs(down_test_params);
-
-  // allocate gate -> down grid sync arrival count
+  
   uint32_t* gate_down_ptr;
   CHECK_CUDA(cudaMalloc(&gate_down_ptr, sizeof(uint32_t)));
   CHECK_CUDA(cudaMemsetAsync(gate_down_ptr, 0, sizeof(uint32_t), stream));
