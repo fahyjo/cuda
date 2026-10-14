@@ -375,11 +375,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     } else if (warp_id == 1 && elect_thread()) {
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
       down::residual_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
-    } else if (cta_rank == 0 && warp_id == 2 && elect_thread()) {
-      gate::compute_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
-      grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
-      down::compute_warp<typename CONFIG::DOWN>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
-    } else if (cta_rank == 0 && warp_id == 3 && elect_thread()) {
+    } else if (cta_rank == 0 && (warp_id == 2 || warp_id == 3) && elect_thread()) {
       gate::compute_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
       down::compute_warp<typename CONFIG::DOWN>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
@@ -477,8 +473,8 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   qkv::benchmark<typename CONFIG::QKV> qkv_bench;
   mha::benchmark<typename CONFIG::MHA> mha_bench;
   out::benchmark<typename CONFIG::OUT> out_bench;
-  gate::benchmark<typename CONFIG::GATE> gate_bench;
-  down::benchmark<typename CONFIG::DOWN> down_bench;
+  gate::benchmark<typename CONFIG::GATE, false> gate_bench;
+  down::benchmark<typename CONFIG::DOWN, false> down_bench;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -495,9 +491,13 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
+  const size_t size_x = size_t(B) * T * d_model;
+  std::vector<__nv_bfloat16*> x_ptrs(buf_count);
+
   std::vector<uint32_t*> mha_out_ptrs(buf_count);
   std::vector<uint32_t*> gate_down_ptrs(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&mha_out_ptrs[i], sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&gate_down_ptrs[i], sizeof(uint32_t)));
   }
@@ -512,6 +512,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
   for (size_t i = 0; i < buf_count; i++) {
+    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(mha_out_ptrs[i], 1, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(gate_down_ptrs[i], 1, 0.0f);
   }
@@ -528,8 +529,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::vector<qkv::globals> qkv_globals = qkv_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv);
   std::vector<mha::globals> mha_globals = mha_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv);
   std::vector<out::globals> out_globals = out_bench.prepare_kernel_inputs(buf_count, B, T, d_model);
-  std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp);
-  // std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, down_bench.x_ptrs);
+  std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, x_ptrs);
   std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, gate_bench.z_ptrs);
 
   std::vector<globals> g;
@@ -630,6 +630,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
   for (size_t i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaFree(x_ptrs[i]));
     CHECK_CUDA(cudaFree(mha_out_ptrs[i]));
     CHECK_CUDA(cudaFree(gate_down_ptrs[i]));
   }
@@ -642,7 +643,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
 
 __host__
 int main() {
-  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>, 3000, 1500>(2, 8192, 4096, 1024, 16384);
+  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>, 600, 300>(2, 8192, 4096, 1024, 16384);
 }
 
 #else

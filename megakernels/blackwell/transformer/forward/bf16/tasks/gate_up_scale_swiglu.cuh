@@ -525,7 +525,7 @@ void store_warpgroup(const globals &g,
   asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
 }
 
-template<typename CONFIG>
+template<typename CONFIG, bool SOLO>
 struct benchmark {
   size_t size_x;
   size_t size_wg;
@@ -552,14 +552,18 @@ struct benchmark {
 
   __host__
   void allocate_device_memory(size_t buf_count) {
-    x_ptrs.resize(buf_count);
+    if constexpr (SOLO) {
+      x_ptrs.resize(buf_count);
+    }
     wg_ptrs.resize(buf_count);
     wu_ptrs.resize(buf_count);
     z_ptrs.resize(buf_count);
     row_scale_ptrs.resize(buf_count);
 
     for (size_t i = 0; i < buf_count; i++) {
-      CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+      if constexpr (SOLO) {
+        CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+      }
       CHECK_CUDA(cudaMalloc(&wg_ptrs[i], size_wg * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&wu_ptrs[i], size_wu * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
@@ -570,7 +574,9 @@ struct benchmark {
   __host__
   void initialize_device_memory(size_t buf_count, uint64_t seed) {
     for (size_t i = 0; i < buf_count; i++) {
-      util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+      if constexpr (SOLO) {
+        util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+      }
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wg_ptrs[i], size_wg, seed + i * 100 + 1, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wu_ptrs[i], size_wu, seed + i * 100 + 2, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
@@ -579,7 +585,15 @@ struct benchmark {
   }
 
   __host__
-  std::vector<globals> prepare_kernel_inputs(size_t buf_count, uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
+  std::vector<globals> prepare_kernel_inputs(size_t buf_count, uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp,
+                                             const std::vector<__nv_bfloat16*> &_x_ptrs = {}) {
+    if constexpr (!SOLO) {
+      if (_x_ptrs.size() != buf_count) {
+        throw std::runtime_error("gate benchmark: expected " + std::to_string(buf_count) + " x input buffers, got " + std::to_string(_x_ptrs.size()));
+      }
+      x_ptrs = _x_ptrs;
+    }
+
     constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
     std::vector<CUtensorMap> x_tmaps(buf_count);
     std::vector<CUtensorMap> wg_tmaps(buf_count);
@@ -609,7 +623,9 @@ struct benchmark {
   __host__
   void clean_up(size_t buf_count) {
     for (size_t i = 0; i < buf_count; i++) {
-      CHECK_CUDA(cudaFree(x_ptrs[i]));
+      if constexpr (SOLO) {
+        CHECK_CUDA(cudaFree(x_ptrs[i]));
+      }
       CHECK_CUDA(cudaFree(wg_ptrs[i]));
       CHECK_CUDA(cudaFree(wu_ptrs[i]));
       CHECK_CUDA(cudaFree(z_ptrs[i]));
