@@ -362,24 +362,28 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     // qkv::producer_warpgroup<typename CONFIG::QKV>(g.qkv_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
 
-    // mha::producer_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank);
-
-    // grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
-
     if (warp_id == 0 && elect_thread()) {
-      out::load_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
+      mha::qk_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
+      // grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      // out::load_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
       // gate::load_warp<typename CONFIG::GATE>(g.gate_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
       // grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
       // down::load_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
     } else if (warp_id == 1 && elect_thread()) {
-      out::residual_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
+      mha::v_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
+      // grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      // out::residual_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
       // grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
       // down::residual_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
     } else if (cta_rank == 0 && (warp_id == 2 || warp_id == 3) && elect_thread()) {
       if (warp_id == 2) {
-        out::compute_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield);
+        mha::s_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id);
+        // grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+        // out::compute_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield);
       } else {
-        out::compute_warp_dead<typename CONFIG::OUT>(g.out_globals, cluster_id, bitfield);
+        mha::o_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id);
+        // grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+        // out::compute_warp_dead<typename CONFIG::OUT>(g.out_globals, cluster_id, bitfield);
       }
       // gate::compute_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
       // grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
@@ -387,8 +391,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
-    // asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
-    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
+    // asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
 
     uint32_t cluster_id;
     asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
@@ -409,14 +413,14 @@ __global__ void kernel(const __grid_constant__ globals g) {
     // qkv::store_warpgroup<typename CONFIG::QKV>(g.qkv_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
 
     // mha
-    // mha::softmax_warpgroup<typename CONFIG::MHA>(g.mha_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    mha::softmax_warpgroup<typename CONFIG::MHA>(g.mha_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
 
     // grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     // out
-    if (warpgroup_id == 1) {
-      out::store_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
-    }
+    // if (warpgroup_id == 1) {
+    //   out::store_warpgroup<typename CONFIG::OUT>(g.out_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    // }
 
     // gate::store_warpgroup<typename CONFIG::GATE>(g.gate_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
     // grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
@@ -439,24 +443,24 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   } else {
     // relinquish registers
-    // asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
 
-    // uint32_t cluster_id;
-    // asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
+    uint32_t cluster_id;
+    asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
 
-    // uint32_t cta_rank;
-    // asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
+    uint32_t cta_rank;
+    asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
-    // uint32_t lane_id;
-    // asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
+    uint32_t lane_id;
+    asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
     // mha
-    // mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    mha::correction_warpgroup<typename CONFIG::MHA>(g.mha_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
 
     // grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     // relinquish registers
-    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
+    // asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
 
     // uint32_t cta_rank;
     // asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
@@ -476,7 +480,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
 
   qkv::benchmark<typename CONFIG::QKV> qkv_bench;
-  mha::benchmark<typename CONFIG::MHA> mha_bench;
+  mha::benchmark<typename CONFIG::MHA, true> mha_bench;
   out::benchmark<typename CONFIG::OUT, true> out_bench;
   gate::benchmark<typename CONFIG::GATE, false> gate_bench;
   down::benchmark<typename CONFIG::DOWN, false> down_bench;
@@ -618,8 +622,8 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   // const uint64_t flops = gate_bench.flops(B, T, d_model, d_mlp);
   // const uint64_t flops = down_bench.flops(B, T, d_model, d_mlp);
   // const uint64_t flops = qkv_bench.flops(B, T, d_model, d_kv);
-  const uint64_t flops = out_bench.flops(B, T, d_model);
-  // const uint64_t flops = mha_bench.flops(B, T, d_model);
+  // const uint64_t flops = out_bench.flops(B, T, d_model);
+  const uint64_t flops = mha_bench.flops(B, T, d_model);
   // const uint64_t flops = gate_bench.flops(B, T, d_model, d_mlp) + down_bench.flops(B, T, d_model, d_mlp);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
@@ -648,7 +652,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
 
 __host__
 int main() {
-  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>, 6100, 3050>(2, 8192, 4096, 1024, 16384);
+  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>, 3110, 1555>(2, 8192, 4096, 1024, 16384);
 }
 
 #else
