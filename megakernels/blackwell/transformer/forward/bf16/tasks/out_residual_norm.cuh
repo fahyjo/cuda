@@ -320,6 +320,7 @@ void residual_warp(const globals &g,
     const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
     const uint32_t task_offset_col = task_n * CONFIG::STORE_STAGES;
 
+    #pragma unroll 1
     for (int iter_stage = 0; iter_stage < CONFIG::STORE_STAGES; iter_stage++) {
       // wait on store warpgroup buffer empty barrier
       const uint32_t barrier = buf_idx ? CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1 : CONFIG::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0;

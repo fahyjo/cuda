@@ -2564,6 +2564,11 @@ void softmax_warpgroup(const globals &g,
     // arrive on warpgroup softmax-store payload full barrier
     asm volatile("barrier.cta.arrive %0, %1;\n" :: "r"(CONFIG::SOFTMAX::STORE_PAYLOAD_FULL_BARRIER + softmax_warpgroup_id), "n"(2 * WARPGROUP_SIZE) : "memory");
   }
+
+  // consume softmax warpgroup 1's final barrier arrivals
+  if (softmax_warpgroup_id == 0) {
+    asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::SOFTMAX::SOFTMAX_PAYLOAD_A_BARRIER), "n"(2 * WARPGROUP_SIZE) : "memory");
+  }
 }
 
 template<typename CONFIG>
