@@ -264,8 +264,19 @@ void compute_warp(const globals &g,
     }
   }
 
-  // manually flip store phase - warp 2 will use compute pipe buffer 0 in next task
+  // restore compute pipe parity
   if (compute_pipe_buf_idx == 1) {
+    // wait on buffer 1 store mbarrier
+    const uint32_t store_mbar_addr = compute_pipe_mbar_addr + 16 + 8;
+    mbarrier_try_wait(store_mbar_addr, (global_bitfield >> 17) & 0x1);
+
+    // cta 0 executes mbarrier arrive operation on cta 0 and cta 1 buffer 1 compute mbarrier
+    const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + 16;
+    constexpr uint16_t cta_mask = 0x0003;
+    asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n"
+                :: "r"(compute_mbar_addr), "h"(cta_mask) : "memory");
+
+    // flip store phase
     global_bitfield ^= (0x1 << 17);
   }
 }
@@ -280,7 +291,7 @@ void compute_warp_dead(const globals &g,
 
   // flip store phase once per buffer 1 use
   const uint32_t cluster_tasks = (num_tasks - cluster_id + NUM_CLUSTERS - 1) / NUM_CLUSTERS;
-  global_bitfield ^= ((cluster_tasks >> 1) & 0x1) << 17;
+  global_bitfield ^= (((cluster_tasks + 1) >> 1) & 0x1) << 17;
 }
 
 template<typename CONFIG>
@@ -341,7 +352,8 @@ __device__ __forceinline__
 void store_warpgroup(const globals &g,
                      const uint32_t warp_id,
                      const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
-                     const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id) {
+                     const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id,
+                     uint32_t &global_bitfield) {
   const uint32_t store_warp_id = warp_id % 4;
   const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
 
@@ -406,11 +418,11 @@ void store_warpgroup(const globals &g,
 
     // wait on gamma load mbarrier
     const uint32_t load_mbar_addr = gamma_pipe_mbar_addr;
-    mbarrier_try_wait(load_mbar_addr, (bitfield >> 2) & 0x1);
+    mbarrier_try_wait(load_mbar_addr, (global_bitfield >> 2) & 0x1);
 
     // wait on compute mbarrier
     const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + (compute_pipe_buf_idx * 16);
-    mbarrier_try_wait(compute_mbar_addr, bitfield & 0x1);
+    mbarrier_try_wait(compute_mbar_addr, (global_bitfield >> 1) & 0x1);
 
     // guarantee all subsequent tcgen05.ld operations are ordered after all prior tcgen05.mma operations
     asm volatile("tcgen05.fence::after_thread_sync;\n" ::: "memory");
@@ -547,16 +559,45 @@ void store_warpgroup(const globals &g,
     // flip compute phase when cycle through compute pipe buffers
     compute_pipe_buf_idx = (compute_pipe_buf_idx + 1) % CONFIG::COMPUTE_PIPE_DEPTH;
     if (compute_pipe_buf_idx == 0) {
-      bitfield ^= 0x1;
+      global_bitfield ^= (0x1 << 1);
     }
 
     // flip gamma load phase
-    bitfield ^= (0x1 << 2);
+    global_bitfield ^= (0x1 << 2);
 
     // store tile-local, row-wise, squared-sum
     const uint64_t ss_addr = ss_base_addr + (((tile_id * CONFIG::BM) + store_lane_id) * sizeof(float));
     asm volatile("st.global.L1::no_allocate.f32 [%0], %1;\n" :: "l"(ss_addr), "f"(ss));
   }
+
+  // restore compute pipe parity
+  if (compute_pipe_buf_idx == 1) {
+    // wait on buffer 1 compute mbarrier
+    const uint32_t compute_mbar_addr = compute_pipe_mbar_addr + 16;
+    mbarrier_try_wait(compute_mbar_addr, (global_bitfield >> 1) & 0x1);
+
+    // cta 0 and cta 1 execute mbarrier arrive operation on cta 0 buffer 1 store mbarrier
+    if (elect_thread()) {
+      const uint32_t store_mbar_addr = (compute_mbar_addr + 8) & 0xFEFFFFFF;
+      asm volatile("mbarrier.arrive.relaxed.cta.shared::cluster.b64 _, [%0];\n" :: "r"(store_mbar_addr) : "memory");
+    }
+
+    // flip compute phase
+    global_bitfield ^= (0x1 << 1);
+  }
+}
+
+template<typename CONFIG>
+__device__ __forceinline__
+void store_warpgroup_dead(const globals &g,
+                          const uint32_t cluster_id,
+                          uint32_t &global_bitfield) {
+  const uint32_t problem_size = g.T * g.d_model;
+  const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
+
+  // flip compute phase once per buffer 1 use
+  const uint32_t cluster_tasks = (num_tasks - cluster_id + NUM_CLUSTERS - 1) / NUM_CLUSTERS;
+  global_bitfield ^= (((cluster_tasks + 1) >> 1) & 0x1) << 1;
 }
 
 template<typename CONFIG, bool SOLO>
