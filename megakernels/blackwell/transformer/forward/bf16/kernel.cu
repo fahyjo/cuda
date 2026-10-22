@@ -249,6 +249,7 @@ struct globals {
   const gate::globals gate_globals;
   const down::globals down_globals;
 
+  uint32_t* qkv_mha_ptr;
   uint32_t* mha_out_ptr;
   uint32_t* out_gate_ptr;
   uint32_t* gate_down_ptr;
@@ -354,48 +355,60 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
-    // global pipe phase state shared across tasks
-    // bit 0 / 16: global load pipe tma / mma phase
-    // bit 1 / 17: global compute pipe compute / store phase
-    // bit 2 / 18: global gamma pipe load / free phase
     uint32_t bitfield = 0xFFFF0000;
     uint32_t buf_idx = 0;
 
     if (warp_id == 0 && elect_thread()) {
-      // qkv::load_warp<typename CONFIG::QKV>(g.qkv_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
+      qkv::load_warp<typename CONFIG::QKV>(g.qkv_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
+      grid_sync_thread(g.qkv_mha_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       mha::qk_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
       grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       out::load_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
       grid_sync_thread(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       gate::load_warp<typename CONFIG::GATE>(g.gate_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       down::load_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
     } else if (warp_id == 1 && elect_thread()) {
+      grid_sync_thread(g.qkv_mha_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       mha::v_load_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
       grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       out::residual_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
       grid_sync_thread(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       down::residual_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
     } else if (cta_rank == 0 && (warp_id == 2 || warp_id == 3) && elect_thread()) {
-      // qkv::compute_warp<typename CONFIG::QKV>(g.qkv_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
+      qkv::compute_warp<typename CONFIG::QKV>(g.qkv_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
+      grid_sync_thread(g.qkv_mha_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       if (warp_id == 2) {
         mha::s_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id);
         grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
         out::compute_warp<typename CONFIG::OUT>(g.out_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield);
       } else {
         mha::o_compute_warp<typename CONFIG::MHA>(g.mha_globals, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id);
         grid_sync_thread(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
         out::compute_warp_dead<typename CONFIG::OUT>(g.out_globals, cluster_id, bitfield);
       }
       grid_sync_thread(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       gate::compute_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
       down::compute_warp<typename CONFIG::DOWN>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
     }
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
-    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(192));
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
 
     uint32_t cluster_id;
     asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
@@ -406,19 +419,24 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t lane_id;
     asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
-    // global pipe phase state shared across tasks
-    // bit 0 / 16: global load pipe tma / mma phase
-    // bit 1 / 17: global compute pipe compute / store phase
-    // bit 2 / 18: global gamma pipe load / free phase
     uint32_t bitfield = 0xFFFF0000;
 
-    // qkv
-    // qkv::store_warpgroup<typename CONFIG::QKV>(g.qkv_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
+    qkv::store_warpgroup<typename CONFIG::QKV>(g.qkv_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
+    grid_sync(g.qkv_mha_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
+    // relinquish registers
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(192));
+
+    asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
+
+    asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
+
+    asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
 
     mha::softmax_warpgroup<typename CONFIG::MHA>(g.mha_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
     grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
-    // // request registers
+    // request registers
     asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(224));
 
     asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
@@ -433,10 +451,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
       out::store_warpgroup_dead<typename CONFIG::OUT>(g.out_globals, cluster_id, bitfield);
     }
     grid_sync(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
     gate::store_warpgroup<typename CONFIG::GATE>(g.gate_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
     grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
     down::store_warpgroup<typename CONFIG::DOWN>(g.down_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
-    
+
     asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::BARRIERS::GLOBAL::A), "n"(2 * WARPGROUP_SIZE) : "memory");
 
     // deallocate tmem
@@ -453,12 +473,19 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
   } else {
     // relinquish registers
-    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(88));
+    asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(24));
+
+    uint32_t cta_rank;
+    asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
+
+    grid_sync(g.qkv_mha_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
+    // request registers
+    asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;\n" :: "n"(88));
 
     uint32_t cluster_id;
     asm volatile("mov.u32 %0, %%clusterid.x;\n" : "=r"(cluster_id));
 
-    uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
     uint32_t lane_id;
@@ -485,8 +512,8 @@ template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
 __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp) {
   std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
 
-  qkv::benchmark<typename CONFIG::QKV, true> qkv_bench;
-  mha::benchmark<typename CONFIG::MHA, true> mha_bench;
+  qkv::benchmark<typename CONFIG::QKV, false> qkv_bench;
+  mha::benchmark<typename CONFIG::MHA, false> mha_bench;
   out::benchmark<typename CONFIG::OUT, false> out_bench;
   gate::benchmark<typename CONFIG::GATE, false> gate_bench;
   down::benchmark<typename CONFIG::DOWN, false> down_bench;
@@ -507,13 +534,17 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
 
   // allocate device memory
   const size_t size_x = size_t(B) * T * d_model;
+  std::vector<float*> x_f32_ptrs(buf_count);
   std::vector<__nv_bfloat16*> x_ptrs(buf_count);
 
+  std::vector<uint32_t*> qkv_mha_ptrs(buf_count);
   std::vector<uint32_t*> mha_out_ptrs(buf_count);
   std::vector<uint32_t*> out_gate_ptrs(buf_count);
   std::vector<uint32_t*> gate_down_ptrs(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaMalloc(&x_f32_ptrs[i], size_x * sizeof(float)));
     CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+    CHECK_CUDA(cudaMalloc(&qkv_mha_ptrs[i], sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&mha_out_ptrs[i], sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&out_gate_ptrs[i], sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&gate_down_ptrs[i], sizeof(uint32_t)));
@@ -529,7 +560,9 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   // initialize device memory with random values
   constexpr uint64_t seed = 2024;
   for (size_t i = 0; i < buf_count; i++) {
-    util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+    util::fill<float, util::FillMode::UNIFORM>(x_f32_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+    util::cast(x_f32_ptrs[i], x_ptrs[i], size_x);
+    util::fill<uint32_t, util::FillMode::CONSTANT>(qkv_mha_ptrs[i], 1, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(mha_out_ptrs[i], 1, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(out_gate_ptrs[i], 1, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(gate_down_ptrs[i], 1, 0.0f);
@@ -544,15 +577,15 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::cout << "Initialized device memory" << std::endl;
 
   // prepare kernel inputs
-  std::vector<qkv::globals> qkv_globals = qkv_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv);
-  std::vector<mha::globals> mha_globals = mha_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv);
-  std::vector<out::globals> out_globals = out_bench.prepare_kernel_inputs(buf_count, B, T, d_model, mha_bench.o_ptrs);
+  std::vector<qkv::globals> qkv_globals = qkv_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv, x_ptrs);
+  std::vector<mha::globals> mha_globals = mha_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv, qkv_bench.z_ptrs);
+  std::vector<out::globals> out_globals = out_bench.prepare_kernel_inputs(buf_count, B, T, d_model, mha_bench.o_ptrs, x_f32_ptrs);
   std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, out_bench.z_ptrs);
   std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, gate_bench.z_ptrs, out_bench.rs_ptrs);
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{qkv_globals[i], mha_globals[i], out_globals[i], gate_globals[i], down_globals[i], mha_out_ptrs[i], out_gate_ptrs[i], gate_down_ptrs[i], 0});
+    g.push_back(globals{qkv_globals[i], mha_globals[i], out_globals[i], gate_globals[i], down_globals[i], qkv_mha_ptrs[i], mha_out_ptrs[i], out_gate_ptrs[i], gate_down_ptrs[i], 0});
   }
 
   // set kernel attributes
@@ -627,12 +660,11 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   const double runtime_ms = double(ms) / BENCHMARK_ITERS;
   const double runtime_us = runtime_ms * 1000.0;
   const double runtime_s = runtime_ms / 1000.0;
-  // const uint64_t flops = qkv_bench.flops(B, T, d_model, d_kv);
-  // const uint64_t flops = mha_bench.flops(B, T, d_model);
-  // const uint64_t flops = out_bench.flops(B, T, d_model);
-  // const uint64_t flops = gate_bench.flops(B, T, d_model, d_mlp);
-  // const uint64_t flops = down_bench.flops(B, T, d_model, d_mlp);
-  const uint64_t flops = mha_bench.flops(B, T, d_model) + out_bench.flops(B, T, d_model) + gate_bench.flops(B, T, d_model, d_mlp) + down_bench.flops(B, T, d_model, d_mlp);
+  const uint64_t flops = qkv_bench.flops(B, T, d_model, d_kv)
+                       + mha_bench.flops(B, T, d_model)
+                       + out_bench.flops(B, T, d_model)
+                       + gate_bench.flops(B, T, d_model, d_mlp)
+                       + down_bench.flops(B, T, d_model, d_mlp);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -647,7 +679,9 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
   for (size_t i = 0; i < buf_count; i++) {
+    CHECK_CUDA(cudaFree(x_f32_ptrs[i]));
     CHECK_CUDA(cudaFree(x_ptrs[i]));
+    CHECK_CUDA(cudaFree(qkv_mha_ptrs[i]));
     CHECK_CUDA(cudaFree(mha_out_ptrs[i]));
     CHECK_CUDA(cudaFree(out_gate_ptrs[i]));
     CHECK_CUDA(cudaFree(gate_down_ptrs[i]));
@@ -661,7 +695,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
 
 __host__
 int main() {
-  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>, 450, 225>(2, 8192, 4096, 1024, 16384);
+  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>, 396, 198>(2, 8192, 4096, 1024, 16384);
 }
 
 #else
@@ -676,7 +710,7 @@ __host__ void qkv_test(qkv::test_params &qkv_test_params, cudaStream_t stream) {
   // prepare kernel inputs
   qkv::globals qkv_globals = qkv_test.prepare_kernel_inputs(qkv_test_params);
 
-  globals g{qkv_globals, mha::globals{}, out::globals{}, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, 1};
+  globals g{qkv_globals, mha::globals{}, out::globals{}, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -718,7 +752,7 @@ __host__ void mha_test(mha::test_params &mha_test_params, cudaStream_t stream) {
   // prepare kernel inputs
   mha::globals mha_globals = mha_test.prepare_kernel_inputs(mha_test_params);
 
-  globals g{qkv::globals{}, mha_globals, out::globals{}, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, 1};
+  globals g{qkv::globals{}, mha_globals, out::globals{}, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -743,7 +777,7 @@ void mha_test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Ten
     reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-    B, T, d_model, d_kv,
+    B, T, d_model, d_kv, d_model, d_kv,
   };
 
   mha_test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(mha_test_params, at::cuda::getCurrentCUDAStream());
@@ -756,7 +790,7 @@ __host__ void out_test(out::test_params &out_test_params, cudaStream_t stream) {
   // prepare kernel inputs
   out::globals out_globals = out_test.prepare_kernel_inputs(out_test_params);
 
-  globals g{qkv::globals{}, mha::globals{}, out_globals, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, 1};
+  globals g{qkv::globals{}, mha::globals{}, out_globals, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -798,7 +832,7 @@ __host__ void gate_test(gate::test_params &gate_test_params, cudaStream_t stream
   // prepare kernel inputs
   gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
 
-  globals g{qkv::globals{}, mha::globals{}, out::globals{}, gate_globals, down::globals{}, nullptr, nullptr, nullptr, 1};
+  globals g{qkv::globals{}, mha::globals{}, out::globals{}, gate_globals, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -838,7 +872,7 @@ __host__ void down_test(down::test_params &down_test_params, cudaStream_t stream
   // prepare kernel inputs
   down::globals down_globals = down_test.prepare_kernel_inputs(down_test_params);
 
-  globals g{qkv::globals{}, mha::globals{}, out::globals{}, gate::globals{}, down_globals, nullptr, nullptr, nullptr, 1};
+  globals g{qkv::globals{}, mha::globals{}, out::globals{}, gate::globals{}, down_globals, nullptr, nullptr, nullptr, nullptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -874,17 +908,28 @@ void down_test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Te
 }
 
 template<typename CONFIG>
-__host__ void test(mha::test_params &mha_test_params, out::test_params &out_test_params, gate::test_params &gate_test_params, down::test_params &down_test_params, cudaStream_t stream) {
+__host__ void test(qkv::test_params &qkv_test_params,
+                   mha::test_params &mha_test_params,
+                   out::test_params &out_test_params,
+                   gate::test_params &gate_test_params,
+                   down::test_params &down_test_params,
+                   cudaStream_t stream) {
+  qkv::test<typename CONFIG::QKV> qkv_test;
   mha::test<typename CONFIG::MHA> mha_test;
   out::test<typename CONFIG::OUT> out_test;
   gate::test<typename CONFIG::GATE> gate_test;
   down::test<typename CONFIG::DOWN> down_test;
 
   // prepare kernel inputs
+  qkv::globals qkv_globals = qkv_test.prepare_kernel_inputs(qkv_test_params);
   mha::globals mha_globals = mha_test.prepare_kernel_inputs(mha_test_params);
   out::globals out_globals = out_test.prepare_kernel_inputs(out_test_params);
   gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
   down::globals down_globals = down_test.prepare_kernel_inputs(down_test_params);
+
+  uint32_t* qkv_mha_ptr;
+  CHECK_CUDA(cudaMalloc(&qkv_mha_ptr, sizeof(uint32_t)));
+  CHECK_CUDA(cudaMemsetAsync(qkv_mha_ptr, 0, sizeof(uint32_t), stream));
 
   uint32_t* mha_out_ptr;
   CHECK_CUDA(cudaMalloc(&mha_out_ptr, sizeof(uint32_t)));
@@ -898,7 +943,7 @@ __host__ void test(mha::test_params &mha_test_params, out::test_params &out_test
   CHECK_CUDA(cudaMalloc(&gate_down_ptr, sizeof(uint32_t)));
   CHECK_CUDA(cudaMemsetAsync(gate_down_ptr, 0, sizeof(uint32_t), stream));
 
-  globals g{qkv::globals{}, mha_globals, out_globals, gate_globals, down_globals, mha_out_ptr, out_gate_ptr, gate_down_ptr, 1};
+  globals g{qkv_globals, mha_globals, out_globals, gate_globals, down_globals, qkv_mha_ptr, mha_out_ptr, out_gate_ptr, gate_down_ptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -913,6 +958,14 @@ __host__ void test(mha::test_params &mha_test_params, out::test_params &out_test
   CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
   CHECK_CUDA(cudaGetLastError());
   CHECK_CUDA(cudaStreamSynchronize(stream));
+
+  // check every cluster arrived once on the qkv -> mha grid sync
+  uint32_t qkv_mha;
+  CHECK_CUDA(cudaMemcpy(&qkv_mha, qkv_mha_ptr, sizeof(uint32_t), cudaMemcpyDeviceToHost));
+  CHECK_CUDA(cudaFree(qkv_mha_ptr));
+  if (qkv_mha != NUM_CLUSTERS) {
+    throw std::runtime_error("qkv -> mha grid sync count " + std::to_string(qkv_mha) + " != " + std::to_string(NUM_CLUSTERS));
+  }
 
   // check every cluster arrived once on the mha -> out grid sync
   uint32_t mha_out;
@@ -940,7 +993,9 @@ __host__ void test(mha::test_params &mha_test_params, out::test_params &out_test
 }
 
 __host__
-void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
+void test_entrypoint(const at::Tensor& X, const at::Tensor& WQKV, const at::Tensor& QKV_ROW_SCALE, const at::Tensor& ROPE,
+                     const at::Tensor& GAMMA_Q, const at::Tensor& GAMMA_K, at::Tensor& QKV,
+                     at::Tensor& O,
                      const at::Tensor& WO, const at::Tensor& R, const at::Tensor& GAMMA1,
                      at::Tensor& RS1, at::Tensor& SS1, at::Tensor& Z1,
                      const at::Tensor& WG, const at::Tensor& WU, const at::Tensor& ROW_SCALE,
@@ -948,12 +1003,25 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
                      const at::Tensor& WD, const at::Tensor& GAMMA2,
                      at::Tensor& RS2, at::Tensor& SS2, at::Tensor& Z3,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp) {
-  mha::test_params mha_test_params{
-    reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+  qkv::test_params qkv_test_params{
+    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(WQKV.data_ptr<at::BFloat16>()),
+    QKV_ROW_SCALE.data_ptr<float>(),
+    ROPE.data_ptr<float>(),
+    GAMMA_Q.data_ptr<float>(),
+    GAMMA_K.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(QKV.data_ptr<at::BFloat16>()),
     B, T, d_model, d_kv,
+  };
+
+  __nv_bfloat16* qkv_ptr = reinterpret_cast<__nv_bfloat16*>(QKV.data_ptr<at::BFloat16>());
+  const uint32_t qkv_row_stride = d_model + d_kv + d_kv;
+  mha::test_params mha_test_params{
+    qkv_ptr,
+    qkv_ptr + d_model,
+    qkv_ptr + d_model + d_kv,
+    reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+    B, T, d_model, d_kv, qkv_row_stride, qkv_row_stride,
   };
 
   out::test_params out_test_params{
@@ -987,7 +1055,7 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
     B, T, d_model, d_mlp,
   };
 
-  test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(mha_test_params, out_test_params, gate_test_params, down_test_params, at::cuda::getCurrentCUDAStream());
+  test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(qkv_test_params, mha_test_params, out_test_params, gate_test_params, down_test_params, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
@@ -1016,8 +1084,11 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"));
 
   m.def("test_entrypoint", &test_entrypoint,
+        // qkv test params
+        pybind11::arg("X"), pybind11::arg("WQKV"), pybind11::arg("QKV_ROW_SCALE"), pybind11::arg("ROPE"),
+        pybind11::arg("GAMMA_Q"), pybind11::arg("GAMMA_K"), pybind11::arg("QKV"),
         // mha test params
-        pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"),
+        pybind11::arg("O"),
         // out test params
         pybind11::arg("WO"), pybind11::arg("R"), pybind11::arg("GAMMA1"),
         pybind11::arg("RS1"), pybind11::arg("SS1"), pybind11::arg("Z1"),

@@ -681,7 +681,7 @@ void store_warpgroup(const globals &g,
   }
 
   // wait for all open, committed tma groups to complete
-  asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
+  asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
 }
 
 template<typename CONFIG, bool SOLO>

@@ -319,13 +319,13 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t
 }
 
 template<uint32_t BOX_HEIGHT, uint32_t BOX_WIDTH, CUtensorMapSwizzle SWIZZLE>
-__host__ void init_mha_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t global_height, uint64_t heads, uint64_t head_dim) {
+__host__ void init_mha_tensor_map(CUtensorMap* tmap, __nv_bfloat16* ptr, uint64_t global_height, uint64_t heads, uint64_t head_dim, uint64_t row_stride) {
   constexpr uint32_t tensor_rank = 4;
-
+  
   const uint64_t global_dim[tensor_rank] = {uint64_t(BOX_WIDTH), head_dim / uint64_t(BOX_WIDTH), heads, global_height};
   const uint64_t global_strides[tensor_rank-1] = {uint64_t(BOX_WIDTH) * sizeof(__nv_bfloat16),
                                                   head_dim * sizeof(__nv_bfloat16),
-                                                  heads * head_dim * sizeof(__nv_bfloat16)};
+                                                  row_stride * sizeof(__nv_bfloat16)};
 
   const uint32_t box_dim[tensor_rank] = {BOX_WIDTH, 1, 1, BOX_HEIGHT};
   const uint32_t element_strides[tensor_rank] = {1, 1, 1, 1};

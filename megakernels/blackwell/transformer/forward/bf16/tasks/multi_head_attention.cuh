@@ -2924,17 +2924,23 @@ struct benchmark {
 
   __host__
   std::vector<globals> prepare_kernel_inputs(size_t buf_count, uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
-                                             const std::vector<__nv_bfloat16*> &_q_ptrs = {},
-                                             const std::vector<__nv_bfloat16*> &_k_ptrs = {},
-                                             const std::vector<__nv_bfloat16*> &_v_ptrs = {}) {
+                                             const std::vector<__nv_bfloat16*> &_qkv_ptrs = {}) {
+    uint32_t q_row_stride = d_model;
+    uint32_t kv_row_stride = d_kv;
     if constexpr (!SOLO) {
-      if (_q_ptrs.size() != buf_count || _k_ptrs.size() != buf_count || _v_ptrs.size() != buf_count) {
-        throw std::runtime_error("mha benchmark: expected " + std::to_string(buf_count) + " q / k / v input buffers, got "
-                                 + std::to_string(_q_ptrs.size()) + " / " + std::to_string(_k_ptrs.size()) + " / " + std::to_string(_v_ptrs.size()));
+      if (_qkv_ptrs.size() != buf_count) {
+        throw std::runtime_error("mha benchmark: expected " + std::to_string(buf_count) + " qkv input buffers, got " + std::to_string(_qkv_ptrs.size()));
       }
-      q_ptrs = _q_ptrs;
-      k_ptrs = _k_ptrs;
-      v_ptrs = _v_ptrs;
+      q_ptrs.resize(buf_count);
+      k_ptrs.resize(buf_count);
+      v_ptrs.resize(buf_count);
+      for (size_t i = 0; i < buf_count; i++) {
+        q_ptrs[i] = _qkv_ptrs[i];
+        k_ptrs[i] = _qkv_ptrs[i] + d_model;
+        v_ptrs[i] = _qkv_ptrs[i] + d_model + d_kv;
+      }
+      q_row_stride = d_model + d_kv + d_kv;
+      kv_row_stride = d_model + d_kv + d_kv;
     }
 
     constexpr uint32_t K_BOX_HEIGHT = CONFIG::S::BN >> 1;
@@ -2947,10 +2953,10 @@ struct benchmark {
     const uint32_t h = d_model / CONFIG::D;
     const uint32_t h_kv = d_kv / CONFIG::D;
     for (size_t i = 0; i < buf_count; i++) {
-      init_mha_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmaps[i], q_ptrs[i], size_t(B) * T, h, CONFIG::D);
-      init_mha_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmaps[i], k_ptrs[i], size_t(B) * T, h_kv, CONFIG::D);
-      init_mha_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmaps[i], v_ptrs[i], size_t(B) * T, h_kv, CONFIG::D);
-      init_mha_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmaps[i], o_ptrs[i], size_t(B) * T, h, CONFIG::D);
+      init_mha_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmaps[i], q_ptrs[i], size_t(B) * T, h, CONFIG::D, q_row_stride);
+      init_mha_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmaps[i], k_ptrs[i], size_t(B) * T, h_kv, CONFIG::D, kv_row_stride);
+      init_mha_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmaps[i], v_ptrs[i], size_t(B) * T, h_kv, CONFIG::D, kv_row_stride);
+      init_mha_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmaps[i], o_ptrs[i], size_t(B) * T, h, CONFIG::D, d_model);
     }
 
     std::vector<globals> g;
@@ -2989,6 +2995,8 @@ struct test_params {
   uint32_t T;
   uint32_t d_model;
   uint32_t d_kv;
+  uint32_t q_row_stride;
+  uint32_t kv_row_stride;
 };
 
 template<typename CONFIG>
@@ -3008,18 +3016,18 @@ struct test {
 
     // prepare kernel inputs
     CUtensorMap q_tmap;
-    init_mha_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmap, q_ptr, size_t(B) * T, h, CONFIG::D);
+    init_mha_tensor_map<CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&q_tmap, q_ptr, size_t(B) * T, h, CONFIG::D, params.q_row_stride);
 
     CUtensorMap k_tmap;
     constexpr uint32_t K_BOX_HEIGHT = CONFIG::S::BN >> 1;
-    init_mha_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmap, k_ptr, size_t(B) * T, h_kv, CONFIG::D);
+    init_mha_tensor_map<K_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&k_tmap, k_ptr, size_t(B) * T, h_kv, CONFIG::D, params.kv_row_stride);
 
     CUtensorMap v_tmap;
     constexpr uint32_t V_BOX_HEIGHT = CONFIG::O::BK;
-    init_mha_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmap, v_ptr, size_t(B) * T, h_kv, CONFIG::D);
+    init_mha_tensor_map<V_BOX_HEIGHT, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&v_tmap, v_ptr, size_t(B) * T, h_kv, CONFIG::D, params.kv_row_stride);
 
     CUtensorMap o_tmap;
-    init_mha_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmap, o_ptr, size_t(B) * T, h, CONFIG::D);
+    init_mha_tensor_map<CONFIG::O::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&o_tmap, o_ptr, size_t(B) * T, h, CONFIG::D, d_model);
 
     globals g{q_tmap, k_tmap, v_tmap, o_tmap, B, T, d_model};
     
