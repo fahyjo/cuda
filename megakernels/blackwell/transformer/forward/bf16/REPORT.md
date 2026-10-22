@@ -1,10 +1,8 @@
 # Transformer Training Megakernel Report
-In this report, I'll break down the structure of the model as well as the construction of the kernel.
 ## Model
 ### Overview
-This kernel executes the forward pass for the following model:    
-
-This is a standard transformer-based model, with a token embedding layer, $L$ transformer layers, a final normalization layer, an output embedding layer, and finally a softmax layer.    
+This kernel executes the full forward and backward pass for the following model:
+![model](MODEL.png)
 
 Let's take a look at the actual tensor operations. I will use the following notation:  
 $B = \text{batch size} = 1$  
@@ -16,65 +14,147 @@ $d_{head} = \text{attention head dimension} = 128$
 $d_{kv} = \text{attention kv dimension} = 1024$  
 $d_{mlp} = \text{MLP dimension} = 16384$  
 $v = \text{vocab size} = 128256$  
-$L = \text{transformer layer count}$
+$L = \text{transformer layer count} = ?$
 
-Given input $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{model}(X)$ computes the following:
+Given tokens $X \in \{0, \dots, v-1\}^{B \times T}$ and target labels $y \in \{0, \dots, v-1\}^{B \times T}$, $\text{model}(X, y)$ computes the following:
 $$
-Z_{1} = X \\
-Z_{L+1} = \text{transformer}^L(Z_{1}) \\
-\tilde{Z_{L+1}} = \text{rmsNorm}(Z_{L+1}) \\
-\tilde{Z_{L+1}} = \tilde{Z_{L+1}} @ W_{out} \\
-y = \text{Softmax}(\tilde{Z_{L+1}})
+Z_{1} = W_{head}^{\top}[X] \\
+Z_{i+1} = \text{transformer}^{i}(Z_{i}), \quad i = 1, \dots, L \\
+Z_{L+1} = \text{rmsNorm}^{L+1,1}(Z_{L+1}) \\
+\hat{y}_{logit} = Z_{L+1}@W_{head} \\
+\mathcal{L} = \text{CrossEntropyLoss}(\hat{y}_{logit}, y)
 $$
 with:
 $$
 Z_{i} \in \mathbb{R}^{B \times T \times d_{model}} \\
-W_{out} \in \mathbb{R}^{d_{model} \times v} \\
-y \in \mathbb{R}^{B \times T \times v} \\
-$$
-Given $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{transformer}(X)$ computes the following:
-$$
-\tilde{X} = \text{rmsNorm}(X) \\
-\tilde{X} = \text{GQA}(\tilde{X}) \\
-\tilde{X} = X + \tilde{X} \\
-\tilde{X'} = \text{rmsNorm}(\tilde{X}) \\
-\tilde{X'} = \text{SwiGLU}(\tilde{X'}) \\
-y = \tilde{X} + \tilde{X'} \\
-$$
-with:
-$$
-\tilde{X}, \tilde{X'}, y \in \mathbb{R}^{B \times T \times d_{model}}
-$$
-Given $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{GQA}(X)$ computes the following:
-$$
-\tilde{Q} = X @ W_{Q}.\text{split}(-1, h_{q}, d_{head}).\text{transpose}(-3, -2) \\
-\tilde{K} = X @ W_{K}.\text{split}(-1, h_{kv}, d_{head}).\text{transpose}(-3, -2) \\
-V = X @ W_{V}.\text{split}(-1, h_{kv}, d_{head}).\text{transpose}(-3, -2) \\
-\tilde{Q} = \text{rmsNorm}(\tilde{Q}) \\
-\tilde{K} = \text{rmsNorm}(\tilde{K}) \\
-Q = \text{RoPE}(\tilde{Q}) \\
-K = \text{RoPE}(\tilde{K}) \\
-S = \frac{Q@K.\text{transpose}(-2, -1)}{\sqrt{d_{head}}} \\
-P = \text{Softmax}(S) \\
-O = P@V.\text{transpose}(-3, -2).\text{merge}(-2, -1) \\
-$$
-with:
-$$
-W_{Q} \in \mathbb{R}^{d_{model} \times d_{model}} \\
-W_{K}, W_{V} \in \mathbb{R}^{d_{model} \times d_{kv}} \\
-\tilde{Q}, Q \in \mathbb{R}^{B \times h_{q} \times T \times d_{head}} \\
-\tilde{K}, K, V \in \mathbb{R}^{B \times h_{kv} \times T \times d_{head}} \\
-S, P \in \mathbb{R}^{B \times h_{q} \times T \times T} \\
-O \in \mathbb{R}^{B \times T \times d_{model}}
+W_{head} \in \mathbb{R}^{d_{model} \times v} \\
+\hat{y}_{logit} \in \mathbb{R}^{B \times T \times v} \\
+\mathcal{L} \in \mathbb{R}^{B \times T}
 $$
 
-### Resource Accounting
-#### FLOPS
-#### Bytes
-### Formal Analysis
+Given $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{transformer}^{i}(X)$ computes the following:
+$$
+\tilde{X} = \text{rmsNorm}^{i,1}(X) \\
+\tilde{X} = \text{GQA}^{i}(\tilde{X}) \\
+\tilde{X} = X + \tilde{X} \\
+\tilde{X}' = \text{rmsNorm}^{i,2}(\tilde{X}) \\
+\tilde{X}' = \text{SwiGLU}^{i}(\tilde{X}') \\
+\hat{y} = \tilde{X} + \tilde{X}'
+$$
+with:
+$$
+\tilde{X}, \tilde{X}', \hat{y} \in \mathbb{R}^{B \times T \times d_{model}}
+$$
+
+Given $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{GQA}^{i}(X)$ computes the following:
+$$
+Q = (X@W_{Q}^{i}).\text{splitAxis}(-1, h_{q}, d_{head}).\text{swapAxes}(-2, -3) \\
+K = (X@W_{K}^{i}).\text{splitAxis}(-1, h_{kv}, d_{head}).\text{swapAxes}(-2, -3) \\
+V = (X@W_{V}^{i}).\text{splitAxis}(-1, h_{kv}, d_{head}).\text{swapAxes}(-2, -3) \\
+Q = \text{rmsNorm}^{i,Q}(Q) \\
+K = \text{rmsNorm}^{i,K}(K) \\
+Q = \text{RoPE}(Q) \\
+K = \text{RoPE}(K) \\
+M_{ts} =
+\begin{cases}
+    0 & s \leq t \\
+    -\infty & s > t \\
+\end{cases} \\
+S = \frac{Q@K.\text{swapAxes}(-1, -2)}{\sqrt{d_{head}}} + M \\
+P = \text{Softmax}(S) \\
+O = (P@V).\text{swapAxes}(-2, -3).\text{mergeAxes}(-1, -2) \\
+\hat{y} = O@W_{O}^{i}
+$$
+with:
+$$
+W_{Q}^{i} \in \mathbb{R}^{d_{model} \times d_{model}} \\
+W_{K}^{i}, W_{V}^{i} \in \mathbb{R}^{d_{model} \times d_{kv}} \\
+Q \in \mathbb{R}^{B \times h_{q} \times T \times d_{head}} \\
+K, V \in \mathbb{R}^{B \times h_{kv} \times T \times d_{head}} \\
+M \in (\mathbb{R}\cup \{-\infty\})^{T \times T} \\
+S, P \in \mathbb{R}^{B \times h_{q} \times T \times T} \\
+O \in \mathbb{R}^{B \times T \times d_{model}} \\
+W_{O}^{i} \in \mathbb{R}^{d_{model} \times d_{model}} \\
+\hat{y} \in \mathbb{R}^{B \times T \times d_{model}}
+$$
+Note: $q$ head $n$ uses $kv$ head $\lfloor n / (h_{q} / h_{kv}) \rfloor = \lfloor n / 4 \rfloor$
+
+Given $X \in \mathbb{R}^{B \times T \times d_{model}}$, $\text{SwiGLU}^{i}(X)$ computes the following:
+$$
+X_{G} = X@W_{G}^{i} \\
+X_{U} = X@W_{U}^{i} \\
+\hat{y} = (X_{U} \odot \text{SiLU}(X_{G}))@W_{D}^{i}
+$$
+with:
+$$
+W_{G}^{i}, W_{U}^{i} \in \mathbb{R}^{d_{model} \times d_{mlp}} \\
+X_{G}, X_{U} \in \mathbb{R}^{B \times T \times d_{mlp}} \\
+W_{D}^{i} \in \mathbb{R}^{d_{mlp} \times d_{model}} \\
+\hat{y} \in \mathbb{R}^{B \times T \times d_{model}}
+$$
+
+Given $X \in \mathbb{R}^{\dots \times d}$, $\text{rmsNorm}^{i,j}(X)$ computes the following:
+$$
+\hat{y} = \frac{X}{\sqrt{(X \odot X).\text{mean}(-1, \text{keepdim}) + \epsilon}} \odot \gamma^{i,j}
+$$
+with:
+$$
+d =
+\begin{cases}
+    d_{model} & j \in \{1, 2\} \\
+    d_{head} & j \in \{Q, K\} \\
+\end{cases} \\
+\epsilon = 10^{-6} \\
+\gamma^{i,j} \in \mathbb{R}^{d} \\
+\hat{y} \in \mathbb{R}^{\dots \times d}
+$$
+
+Given $X \in \mathbb{R}^{B \times h \times T \times d_{head}}$, $\text{RoPE}(X)$ computes the following:
+$$
+\theta_{t,k} = t \cdot \beta^{-2k/d_{head}} \\
+\hat{y}_{b,n,t,2k} = X_{b,n,t,2k}\cos\theta_{t,k} - X_{b,n,t,2k+1}\sin\theta_{t,k} \\
+\hat{y}_{b,n,t,2k+1} = X_{b,n,t,2k}\sin\theta_{t,k} + X_{b,n,t,2k+1}\cos\theta_{t,k}
+$$
+with:
+$$
+\beta = 10000 \\
+t \in \{0, \dots, T-1\} \\
+k \in \{0, \dots, d_{head}/2-1\} \\
+\hat{y} \in \mathbb{R}^{B \times h \times T \times d_{head}}
+$$
+
+Given $X \in \mathbb{R}^{\dots}$, $\text{SiLU}(X)$ computes the following elementwise:
+$$
+\hat{y} = X \odot \sigma(X) = \frac{X}{1 + e^{-X}}
+$$
+with:
+$$
+\hat{y} \in \mathbb{R}^{\dots}
+$$
+
 ### Computational Graph
 
+### Resource Accounting
+#### Parameters
+#### FLOPS
+
+### Formal Analysis
+#### Algebraic Reparameterization
+#### Overflow Analysis
+#### Underflow Analysis
+#### Perturbation Analysis
+
 ## Kernel
+### Benchmark
+
+### Testing
+#### Random Inputs Test
+#### Determinism Test
+
+### Arithmetic Intensity
 ### Task List
 ### Task Structure
 ### Task Transitions
+- static vs dynamic work allocation
+- overlap vs grid sync
+
