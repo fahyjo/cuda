@@ -5649,4 +5649,99 @@ int main() {
 
 #else
 
+#include <torch/extension.h>
+#include <ATen/cuda/CUDAContext.h>
+
+template<typename CONFIG>
+__host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_ptr,
+                   __nv_bfloat16* dO_ptr, float* lse_ptr, float* delta_ptr,
+                   float* dQ_ptr, float* dK_ptr, float* dV_ptr,
+                   uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, cudaStream_t stream) {
+  const uint32_t h = d_model / CONFIG::D;
+  const uint32_t h_kv = d_kv / CONFIG::D;
+  TORCH_CHECK(h == CONFIG::GQA_RATIO * h_kv, "GQA ratio mismatch: config GQA_RATIO = ", CONFIG::GQA_RATIO,
+              ", but d_model / d_kv give ", h, " q heads / ", h_kv, " kv heads");
+  TORCH_CHECK(T % CONFIG::TASK_HEIGHT == 0, "T must be a multiple of TASK_HEIGHT = ", CONFIG::TASK_HEIGHT);
+
+  // allocate + zero tickets
+  const size_t size_dQ_ticket = size_t(B) * h * (T / CONFIG::S::BN) * 2;
+  const size_t size_dKV_ticket = size_t(B) * h_kv * (T / CONFIG::S::BN);
+  uint32_t* dQ_ticket_ptr;
+  uint32_t* dKV_ticket_ptr;
+  CHECK_CUDA(cudaMallocAsync(&dQ_ticket_ptr, size_dQ_ticket * sizeof(uint32_t), stream));
+  CHECK_CUDA(cudaMallocAsync(&dKV_ticket_ptr, size_dKV_ticket * sizeof(uint32_t), stream));
+  CHECK_CUDA(cudaMemsetAsync(dQ_ticket_ptr, 0, size_dQ_ticket * sizeof(uint32_t), stream));
+  CHECK_CUDA(cudaMemsetAsync(dKV_ticket_ptr, 0, size_dKV_ticket * sizeof(uint32_t), stream));
+
+  // prepare kernel inputs
+  constexpr uint32_t Q_BOX_HEIGHT_S = CONFIG::S::BN >> 1;
+  constexpr uint32_t dO_BOX_HEIGHT_dP = CONFIG::dP::BN >> 1;
+
+  CUtensorMap q_tmap_s;
+  CUtensorMap q_tmap_dK;
+  CUtensorMap k_tmap;
+  CUtensorMap v_tmap;
+
+  CUtensorMap dQ_tmap;
+  CUtensorMap dK_tmap;
+  CUtensorMap dV_tmap;
+  CUtensorMap dO_tmap_dP;
+  CUtensorMap dO_tmap_dV;
+
+  init_mha_tensor_map<__nv_bfloat16, Q_BOX_HEIGHT_S, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&q_tmap_s, q_ptr, size_t(B) * T, h, CONFIG::D);
+  init_mha_tensor_map<__nv_bfloat16, CONFIG::dK::BK, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&q_tmap_dK, q_ptr, size_t(B) * T, h, CONFIG::D);
+  init_mha_tensor_map<__nv_bfloat16, CONFIG::S::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&k_tmap, k_ptr, size_t(B) * T, h_kv, CONFIG::D);
+  init_mha_tensor_map<__nv_bfloat16, CONFIG::dP::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&v_tmap, v_ptr, size_t(B) * T, h_kv, CONFIG::D);
+
+  init_mha_tensor_map<float, CONFIG::dQ::BM, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_FLOAT32>(&dQ_tmap, dQ_ptr, size_t(B) * T, h, CONFIG::D);
+  init_mha_tensor_map<float, CONFIG::dK::BK, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_FLOAT32>(&dK_tmap, dK_ptr, size_t(B) * T, h_kv, CONFIG::D);
+  init_mha_tensor_map<float, CONFIG::dV::BK, CONFIG::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_FLOAT32>(&dV_tmap, dV_ptr, size_t(B) * T, h_kv, CONFIG::D);
+
+  init_mha_tensor_map<__nv_bfloat16, dO_BOX_HEIGHT_dP, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dO_tmap_dP, dO_ptr, size_t(B) * T, h, CONFIG::D);
+  init_mha_tensor_map<__nv_bfloat16, CONFIG::dV::BK, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dO_tmap_dV, dO_ptr, size_t(B) * T, h, CONFIG::D);
+
+  globals g{q_tmap_s, q_tmap_dK, k_tmap, v_tmap, dQ_tmap, dK_tmap, dV_tmap, dO_tmap_dP, dO_tmap_dV, lse_ptr, delta_ptr, B, T, d_model, d_kv, dQ_ticket_ptr, dKV_ticket_ptr, 0};
+
+  // set kernel attributes
+  constexpr int smem_size = CONFIG::SMEM_SIZE;
+  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
+
+  // prepare kernel launch config
+  const size_t num_tasks = size_t(B) * h * (T / CONFIG::TASK_HEIGHT);
+  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
+  dim3 grid(num_clusters);
+  dim3 block(CTA_SIZE);
+  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+
+  // launch kernel
+  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
+  CHECK_CUDA(cudaGetLastError());
+  CHECK_CUDA(cudaFreeAsync(dQ_ticket_ptr, stream));
+  CHECK_CUDA(cudaFreeAsync(dKV_ticket_ptr, stream));
+  CHECK_CUDA(cudaStreamSynchronize(stream));
+}
+
+__host__
+void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, const at::Tensor& O,
+                     const at::Tensor& dO, const at::Tensor& lse, const at::Tensor& delta,
+                     at::Tensor& dQ, at::Tensor& dK, at::Tensor& dV,
+                     uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
+  test<config<4>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+                  reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
+                  reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
+                  reinterpret_cast<__nv_bfloat16*>(dO.data_ptr<at::BFloat16>()),
+                  lse.data_ptr<float>(), delta.data_ptr<float>(),
+                  dQ.data_ptr<float>(), dK.data_ptr<float>(), dV.data_ptr<float>(),
+                  B, T, d_model, d_kv,
+                  at::cuda::getCurrentCUDAStream());
+}
+
+PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+  m.def("test_entrypoint", &test_entrypoint,
+        pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"),
+        pybind11::arg("dO"), pybind11::arg("lse"), pybind11::arg("delta"),
+        pybind11::arg("dQ"), pybind11::arg("dK"), pybind11::arg("dV"),
+        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"));
+}
+
 #endif
