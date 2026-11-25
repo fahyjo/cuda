@@ -323,12 +323,10 @@ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_ptr, __nv
 
 __host__
 void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, const at::Tensor& O,
-                     const at::Tensor& dO, const at::Tensor& lse, const at::Tensor& delta,
+                     const at::Tensor& dO, const at::Tensor& lse, const at::Tensor& lse_neg_log2, const at::Tensor& delta,
                      at::Tensor& dQ, at::Tensor& dK, at::Tensor& dV,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
   at::Tensor dQ_bf16 = at::empty_like(dQ, dQ.options().dtype(at::kBFloat16));
-  at::Tensor dK_bf16 = at::empty_like(dK, dK.options().dtype(at::kBFloat16));
-  at::Tensor dV_bf16 = at::empty_like(dV, dV.options().dtype(at::kBFloat16));
 
   test(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
@@ -337,20 +335,18 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
        reinterpret_cast<__nv_bfloat16*>(dO.data_ptr<at::BFloat16>()),
        const_cast<float*>(lse.data_ptr<float>()),
        reinterpret_cast<__nv_bfloat16*>(dQ_bf16.data_ptr<at::BFloat16>()),
-       reinterpret_cast<__nv_bfloat16*>(dK_bf16.data_ptr<at::BFloat16>()),
-       reinterpret_cast<__nv_bfloat16*>(dV_bf16.data_ptr<at::BFloat16>()),
+       reinterpret_cast<__nv_bfloat16*>(dK.data_ptr<at::BFloat16>()),
+       reinterpret_cast<__nv_bfloat16*>(dV.data_ptr<at::BFloat16>()),
        B, T, d_model, d_kv,
        at::cuda::getCurrentCUDAStream());
 
   dQ.copy_(dQ_bf16);
-  dK.copy_(dK_bf16);
-  dV.copy_(dV_bf16);
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
         pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"),
-        pybind11::arg("dO"), pybind11::arg("lse"), pybind11::arg("delta"),
+        pybind11::arg("dO"), pybind11::arg("lse"), pybind11::arg("lse_neg_log2"), pybind11::arg("delta"),
         pybind11::arg("dQ"), pybind11::arg("dK"), pybind11::arg("dV"),
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"));
 }
