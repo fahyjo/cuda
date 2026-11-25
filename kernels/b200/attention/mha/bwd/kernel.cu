@@ -1111,6 +1111,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // execute arrive operation on prologue load mbarrier
         asm volatile("mbarrier.arrive.relaxed.cta.shared::cta.b64 _, [%0];\n" :: "r"(prologue_load_mbar_addr) : "memory");
 
+        #pragma unroll 1
         for (int iter_n = task_start_n + 1; iter_n < grid_n; iter_n++) {
           #pragma unroll
           for (int iter_k = 0; iter_k < CONFIG::S::GRID_K; iter_k++) {
