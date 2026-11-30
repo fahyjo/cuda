@@ -42,7 +42,7 @@ struct config {
   static constexpr uint32_t SF_TILE_WIDTH = 4;
 
   // load pipe
-  static constexpr uint32_t LOAD_PIPE_DEPTH = 6;
+  static constexpr uint32_t LOAD_PIPE_DEPTH = 5;
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
 
   static constexpr uint32_t LOAD_PIPE_MBARS = LOAD_PIPE_DEPTH * 2;
@@ -965,10 +965,6 @@ int main() {
   // benchmark<config<0, 0>, 12000, 6000>(4096, 4096, 4096);
   benchmark<config<1, 4>, 12000, 6000>(8192, 8192, 8192);
   // benchmark<config<1, 8>, 1600, 800>(16384, 16384, 16384);
-  // benchmark<config<0, 0>, 12000, 8000>(8192, 4096, 4096);
-  // benchmark<config<0, 0>, 3000, 2000>(8192, 4096, 16384);
-  // benchmark<config<0, 0>, 6000, 4000>(16384, 4096, 4096);
-  // benchmark<config<2, 8>, 1500, 1000>(16384, 4096, 16384);
 }
 
 #else
