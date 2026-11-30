@@ -1,8 +1,6 @@
 # cuBLASLt NVFP4 GEMM Benchmark
 
-$\text{Shape} \in M \times N \times K$
-
-| Shape | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Run 6   | Run 7   | Run 8   | Run 9   | Run 10  | Avg Runtime ($\mu\text{s}$) | Avg SM Clock (MHz) | Avg Throughput (TFLOP/s) |
+| Shape (MxNxK) | Run 1   | Run 2   | Run 3   | Run 4   | Run 5   | Run 6   | Run 7   | Run 8   | Run 9   | Run 10  | Avg Runtime ($\mu\text{s}$) | Avg SM Clock (MHz) | Avg Throughput (TFLOP/s) |
 |-------------|---------|---------|---------|---------|---------|---------|---------|---------|---------|---------|----------|----------|---------------|
 | 2048x2048x2048 | 2659.93 | 2681.64 | 2684.64 | 2679.99 | 2671.75 | 2672.45 | 2700.78 | 2686.93 | 2663.82 | 2705.13 | 6.41 | 1965.00 | 2680.71 |
 | 4096x4096x4096 | 4232.91 | 4209.96 | 4281.52 | 4164.29 | 4132.26 | 4177.07 | 4235.09 | 4231.71 | 4209.05 | 4215.05 | 32.66 | 1622.67 | 4208.89 |
