@@ -741,7 +741,7 @@ __host__ void init_3d_tensor_map(CUtensorMap* tmap, uint8_t* ptr, uint64_t globa
     element_strides,
     CUtensorMapInterleave_enum::CU_TENSOR_MAP_INTERLEAVE_NONE,
     SWIZZLE,
-    CUtensorMapL2promotion_enum::CU_TENSOR_MAP_L2_PROMOTION_L2_256B,
+    CUtensorMapL2promotion_enum::CU_TENSOR_MAP_L2_PROMOTION_NONE,
     CUtensorMapFloatOOBfill_enum::CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE
   ));
 }
@@ -773,7 +773,7 @@ __host__ void init_sf_tensor_map(CUtensorMap* tmap, uint8_t* ptr, uint64_t rows,
     element_strides,
     CUtensorMapInterleave_enum::CU_TENSOR_MAP_INTERLEAVE_NONE,
     CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_NONE,
-    CUtensorMapL2promotion_enum::CU_TENSOR_MAP_L2_PROMOTION_L2_256B,
+    CUtensorMapL2promotion_enum::CU_TENSOR_MAP_L2_PROMOTION_NONE,
     CUtensorMapFloatOOBfill_enum::CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE
   ));
 }
