@@ -263,11 +263,11 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
 __host__
 int main() {
-  // benchmark<12000, 6000>(1024, 1024, 1024);
   // benchmark<12000, 6000>(2048, 2048, 2048);
   // benchmark<12000, 6000>(4096, 4096, 4096);
   benchmark<12000, 6000>(8192, 8192, 8192);
   // benchmark<1600, 800>(16384, 16384, 16384);
+  // benchmark<200, 100>(32768, 32768, 32768);
 }
 
 #else
