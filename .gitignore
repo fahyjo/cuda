@@ -4,5 +4,6 @@ __pycache__/
 out/
 ncu/
 archive/
+temp/
 
 notes
