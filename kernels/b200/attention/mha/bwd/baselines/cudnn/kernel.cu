@@ -288,14 +288,14 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
 __host__
 int main() {
   benchmark<876, 438>(2, 8192, 4096, 1024);
-  // benchmark<790, 395>(2, 16384, 4096, 1024);
-  // benchmark<192, 96>(2, 32768, 4096, 1024);
-  // benchmark<64, 32>(2, 65536, 4096, 1024);
+  benchmark<219, 110>(2, 16384, 4096, 1024);
+  benchmark<60, 30>(2, 32768, 4096, 1024);
+  benchmark<15, 8>(2, 65536, 4096, 1024);
 
-  // benchmark<3000, 1500>(2, 8192, 4096, 4096);
-  // benchmark<790, 395>(2, 16384, 4096, 4096);
-  // benchmark<192, 96>(2, 32768, 4096, 4096);
-  // benchmark<64, 32>(2, 65536, 4096, 4096);
+  benchmark<912, 456>(2, 8192, 4096, 4096);
+  benchmark<244, 122>(2, 16384, 4096, 4096);
+  benchmark<63, 32>(2, 32768, 4096, 4096);
+  benchmark<16, 8>(2, 65536, 4096, 4096);
 }
 
 #else
@@ -326,21 +326,17 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
                      const at::Tensor& dO, const at::Tensor& lse, const at::Tensor& lse_neg_log2, const at::Tensor& delta,
                      at::Tensor& dQ, at::Tensor& dK, at::Tensor& dV,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
-  at::Tensor dQ_bf16 = at::empty_like(dQ, dQ.options().dtype(at::kBFloat16));
-
   test(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(dO.data_ptr<at::BFloat16>()),
        const_cast<float*>(lse.data_ptr<float>()),
-       reinterpret_cast<__nv_bfloat16*>(dQ_bf16.data_ptr<at::BFloat16>()),
+       reinterpret_cast<__nv_bfloat16*>(dQ.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(dK.data_ptr<at::BFloat16>()),
        reinterpret_cast<__nv_bfloat16*>(dV.data_ptr<at::BFloat16>()),
        B, T, d_model, d_kv,
        at::cuda::getCurrentCUDAStream());
-
-  dQ.copy_(dQ_bf16);
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
