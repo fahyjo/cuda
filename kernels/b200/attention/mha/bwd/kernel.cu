@@ -2711,20 +2711,24 @@ __global__ void kernel(const __grid_constant__ globals g) {
           uint32_t dKV_ticket;
           bool dKV_acquired = false;
           do {
-            if (!dKV_acquired) {
-              asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(dKV_ticket) : "l"(dKV_ticket_addr) : "memory");
+            if constexpr (CONFIG::GQA_RATIO > 1) {
+              if (!dKV_acquired) {
+                asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(dKV_ticket) : "l"(dKV_ticket_addr) : "memory");
+              }
             }
             asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(dQ_ticket) : "l"(dQ_ticket_addr) : "memory");
 
-            if (!dKV_acquired && dKV_ticket == dKV_expected_ticket) {
-              dKV_acquired = true;
+            if constexpr (CONFIG::GQA_RATIO > 1) {
+              if (!dKV_acquired && dKV_ticket == dKV_expected_ticket) {
+                dKV_acquired = true;
 
-              // order the dKV ticket acquire operation before all subsequent memory operations
-              asm volatile("fence.acquire.gpu;\n" ::: "memory");
+                // order the dKV ticket acquire operation before all subsequent memory operations
+                asm volatile("fence.acquire.gpu;\n" ::: "memory");
 
-              // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket acquire mbarrier
-              const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
-              asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_acquire_mbar_addr) : "memory");
+                // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket acquire mbarrier
+                const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
+                asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_acquire_mbar_addr) : "memory");
+              }
             }
 
             if (dQ_ticket != dQ_expected_ticket) __nanosleep(64);
@@ -2739,18 +2743,20 @@ __global__ void kernel(const __grid_constant__ globals g) {
           #pragma unroll
           for (int iter_buf = 0; iter_buf < CONFIG::dQ::STORE_PIPE_DEPTH_K; iter_buf++) {
             // poll dKV ticket
-            if (!dKV_acquired) {
-              asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(dKV_ticket) : "l"(dKV_ticket_addr) : "memory");
+            if constexpr (CONFIG::GQA_RATIO > 1) {
+              if (!dKV_acquired) {
+                asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(dKV_ticket) : "l"(dKV_ticket_addr) : "memory");
 
-              if (dKV_ticket == dKV_expected_ticket) {
-                dKV_acquired = true;
+                if (dKV_ticket == dKV_expected_ticket) {
+                  dKV_acquired = true;
 
-                // order the dKV ticket acquire operation before all subsequent memory operations
-                asm volatile("fence.acquire.gpu;\n" ::: "memory");
+                  // order the dKV ticket acquire operation before all subsequent memory operations
+                  asm volatile("fence.acquire.gpu;\n" ::: "memory");
 
-                // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket acquire mbarrier
-                const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
-                asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_acquire_mbar_addr) : "memory");
+                  // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket acquire mbarrier
+                  const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
+                  asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_acquire_mbar_addr) : "memory");
+                }
               }
             }
 
@@ -2773,18 +2779,20 @@ __global__ void kernel(const __grid_constant__ globals g) {
           }
 
           // acquire dKV ticket
-          if (!dKV_acquired) {
-            do {
-              asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(dKV_ticket) : "l"(dKV_ticket_addr) : "memory");
-              if (dKV_ticket != dKV_expected_ticket) __nanosleep(64);
-            } while (dKV_ticket != dKV_expected_ticket);
+          if constexpr (CONFIG::GQA_RATIO > 1) {
+            if (!dKV_acquired) {
+              do {
+                asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(dKV_ticket) : "l"(dKV_ticket_addr) : "memory");
+                if (dKV_ticket != dKV_expected_ticket) __nanosleep(64);
+              } while (dKV_ticket != dKV_expected_ticket);
 
-            // order the dKV ticket acquire operation before all subsequent memory operations
-            asm volatile("fence.acquire.gpu;\n" ::: "memory");
+              // order the dKV ticket acquire operation before all subsequent memory operations
+              asm volatile("fence.acquire.gpu;\n" ::: "memory");
 
-            // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket acquire mbarrier
-            const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
-            asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_acquire_mbar_addr) : "memory");
+              // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket acquire mbarrier
+              const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
+              asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_acquire_mbar_addr) : "memory");
+            }
           }
 
           // guarantee tma stores have finished reading k pipe buffer 0 smem
@@ -2810,15 +2818,17 @@ __global__ void kernel(const __grid_constant__ globals g) {
           // release dQ ticket
           asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(dQ_ticket_addr), "n"(1u) : "memory");
 
-          // wait on dKV ticket release mbarrier
-          const uint32_t dKV_ticket_release_mbar_addr = dKV_ticket_mbar_addr + 8;
-          mbarrier_try_wait(dKV_ticket_release_mbar_addr, (bitfield >> 4) & 0x1);
+          if constexpr (CONFIG::GQA_RATIO > 1) {
+            // wait on dKV ticket release mbarrier
+            const uint32_t dKV_ticket_release_mbar_addr = dKV_ticket_mbar_addr + 8;
+            mbarrier_try_wait(dKV_ticket_release_mbar_addr, (bitfield >> 4) & 0x1);
 
-          // release dKV ticket
-          asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(dKV_ticket_addr), "n"(1u) : "memory");
+            // release dKV ticket
+            asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(dKV_ticket_addr), "n"(1u) : "memory");
 
-          // flip dKV ticket release phase
-          bitfield ^= (0x1 << 4);
+            // flip dKV ticket release phase
+            bitfield ^= (0x1 << 4);
+          }
 
           // flip dQ store k full phase
           bitfield ^= (0x1 << 3);
@@ -6028,13 +6038,15 @@ __global__ void kernel(const __grid_constant__ globals g) {
             asm volatile("barrier.cta.sync %0, %1;\n" :: "r"(CONFIG::dKV::FULL_BARRIER + iter_buf), "n"(WARPGROUP_SIZE) : "memory");
 
             if (elect_thread()) {
-              if (iter_buf == 0) {
-                // wait on dKV ticket acquire mbarrier
-                const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
-                mbarrier_try_wait(dKV_ticket_acquire_mbar_addr, (bitfield >> 5) & 0x1);
+              if constexpr (CONFIG::GQA_RATIO > 1) {
+                if (iter_buf == 0) {
+                  // wait on dKV ticket acquire mbarrier
+                  const uint32_t dKV_ticket_acquire_mbar_addr = dKV_ticket_mbar_addr;
+                  mbarrier_try_wait(dKV_ticket_acquire_mbar_addr, (bitfield >> 5) & 0x1);
 
-                // order all prior generic proxy reads before all subsequent async proxy writes
-                asm volatile("fence.proxy.async.global;\n" ::: "memory");
+                  // order all prior generic proxy reads before all subsequent async proxy writes
+                  asm volatile("fence.proxy.async.global;\n" ::: "memory");
+                }
               }
 
               // issue tma store
@@ -6143,8 +6155,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
           }
         }
 
-        // flip dKV ticket acquire phase
-        bitfield ^= (0x1 << 5);
+        if constexpr (CONFIG::GQA_RATIO > 1) {
+          // flip dKV ticket acquire phase
+          bitfield ^= (0x1 << 5);
+        }
 
         // flip dV compute phase when cycle through dV compute pipe buffers
         bitfield ^= (0x1 << 1);
@@ -6332,15 +6346,17 @@ __global__ void kernel(const __grid_constant__ globals g) {
             asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_store_empty_mbar_addr) : "memory");
           }
 
-          // guarantee previous tma stores have been executed
-          asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
+          if constexpr (CONFIG::GQA_RATIO > 1) {
+            // guarantee previous tma stores have been executed
+            asm volatile("cp.async.bulk.wait_group 0;\n" ::: "memory");
 
-          // order all prior async proxy writes before all subsequent generic proxy writes
-          asm volatile("fence.proxy.async.global;\n" ::: "memory");
+            // order all prior async proxy writes before all subsequent generic proxy writes
+            asm volatile("fence.proxy.async.global;\n" ::: "memory");
 
-          // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket release mbarrier
-          const uint32_t dKV_ticket_release_mbar_addr = dKV_ticket_mbar_addr + 8;
-          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_release_mbar_addr) : "memory");
+            // cta 0 / cta 1 execute arrive operation on cta 0 / cta 1 dKV ticket release mbarrier
+            const uint32_t dKV_ticket_release_mbar_addr = dKV_ticket_mbar_addr + 8;
+            asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(dKV_ticket_release_mbar_addr) : "memory");
+          }
         }
 
         // flip dKV store empty phase
@@ -6973,9 +6989,14 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
 __host__
 int main() {
   benchmark<config<4>, 1024, 512>(2, 8192, 4096, 1024);
-  benchmark<config<4>, 256, 128>(2, 16384, 4096, 1024);
-  benchmark<config<4>, 64, 32>(2, 32768, 4096, 1024);
-  benchmark<config<4>, 16, 8>(2, 65536, 4096, 1024);
+  benchmark<config<4>, 268, 134>(2, 16384, 4096, 1024);
+  benchmark<config<4>, 70, 35>(2, 32768, 4096, 1024);
+  benchmark<config<4>, 18, 9>(2, 65536, 4096, 1024);
+
+  benchmark<config<1>, 1024, 512>(2, 8192, 4096, 4096);
+  benchmark<config<1>, 268, 134>(2, 16384, 4096, 4096);
+  benchmark<config<1>, 70, 35>(2, 32768, 4096, 4096);
+  benchmark<config<1>, 18, 9>(2, 65536, 4096, 4096);
 }
 
 #else
@@ -7110,17 +7131,29 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
                      const at::Tensor& dO, const at::Tensor& lse,
                      at::Tensor& dQ, at::Tensor& dK, at::Tensor& dV,
                      uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
-  test<config<4>>(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
-                  reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
-                  reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
-                  reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-                  reinterpret_cast<__nv_bfloat16*>(dO.data_ptr<at::BFloat16>()),
-                  lse.data_ptr<float>(),
-                  reinterpret_cast<__nv_bfloat16*>(dQ.data_ptr<at::BFloat16>()),
-                  reinterpret_cast<__nv_bfloat16*>(dK.data_ptr<at::BFloat16>()),
-                  reinterpret_cast<__nv_bfloat16*>(dV.data_ptr<at::BFloat16>()),
-                  B, T, d_model, d_kv,
-                  at::cuda::getCurrentCUDAStream());
+  auto run = [&](auto test_fn) {
+    test_fn(reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(dO.data_ptr<at::BFloat16>()),
+            lse.data_ptr<float>(),
+            reinterpret_cast<__nv_bfloat16*>(dQ.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(dK.data_ptr<at::BFloat16>()),
+            reinterpret_cast<__nv_bfloat16*>(dV.data_ptr<at::BFloat16>()),
+            B, T, d_model, d_kv,
+            at::cuda::getCurrentCUDAStream());
+  };
+
+  // dispatch on gqa ratio
+  const uint32_t gqa_ratio = d_model / d_kv;
+  if (gqa_ratio == 1) {
+    run(test<config<1>>);
+  } else if (gqa_ratio == 4) {
+    run(test<config<4>>);
+  } else {
+    TORCH_CHECK(false, "unsupported GQA ratio ", gqa_ratio, " (supported: 1, 4)");
+  }
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
