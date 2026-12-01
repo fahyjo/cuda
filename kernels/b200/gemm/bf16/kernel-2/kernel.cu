@@ -783,14 +783,16 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 __host__
 int main() {
   // config<TASK_MODE, GROUP_SIZE>
-  // benchmark<config<0, 0>, 12000, 8000>(1024, 1024, 1024);
   // benchmark<config<0, 0>, 12000, 8000>(2048, 2048, 2048);
   // benchmark<config<0, 0>, 12000, 8000>(4096, 4096, 4096);
   benchmark<config<1, 4>, 3000, 2000>(8192, 8192, 8192);
   // benchmark<config<1, 8>, 500, 333>(16384, 16384, 16384);
+  // benchmark<config<2, 24>, 50, 33>(32768, 32768, 32768);
+
   // benchmark<config<0, 0>, 12000, 8000>(8192, 4096, 4096);
-  // benchmark<config<1, 4>, 3000, 2000>(8192, 4096, 16384);
   // benchmark<config<0, 0>, 6000, 4000>(16384, 4096, 4096);
+
+  // benchmark<config<1, 4>, 3000, 2000>(8192, 4096, 16384);
   // benchmark<config<0, 0>, 1500, 1000>(16384, 4096, 16384);
 }
 
