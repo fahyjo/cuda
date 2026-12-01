@@ -81,5 +81,3 @@ Once again, we made another assumption that does not hold when we execute the ke
 Adjusting our computations slightly, per task, each cluster loads $12582912 \text{B}$ from global memory. With a 55% L2 hit rate, each cluster only loads $12582912 * 0.45 = 5662310 \text{B}$ from HBM. The store $\text{B}$ count is constant. Therefore, per task, each cluster moves $5662310 + 262144 = 5924454 \text{B}$ across the HBM interface. Across all $512$ cluster tasks, this kernel moves $512 * 5924454 = 3033320448 \text{B}$ across the HBM interface. Therefore, at minimum, it takes $3033320448 \text{B} \div 8.192 \text{TB/s} = 3.70278375e{-4} \text{s} = 370 \mu \text{s}$ to execute this kernel. That's better! I knew this GEMM kernel was compute-bound!    
 
 With that being said, although large GEMM kernels are compute-bound, moving data is still expensive in terms of energy, and therefore you should endeavour to limit data movement and maximize data reuse as much as possible in order to ward off clock throttling.
-### Energy Consuption
-## SASS Review
