@@ -389,11 +389,80 @@ struct config {
     static_assert(BM == dV::BM);
   };
 
+  struct CVT {
+    // dQ tile dims
+    static constexpr uint32_t BM = 64;
+    static constexpr uint32_t BN = D;
+
+    // tma swizzle dim
+    static constexpr uint32_t TMA_K = 32;
+
+    // load pipe
+    static constexpr uint32_t LOAD_PIPE_DEPTH = 16;
+    static constexpr uint32_t LOAD_PIPE_BUFFER_SIZE = BM * TMA_K * sizeof(float);
+    static constexpr uint32_t LOAD_PIPE_BUFFER_WIDTH = TMA_K * sizeof(float);
+
+    static constexpr uint32_t LOAD_PIPE_MBARS = LOAD_PIPE_DEPTH * 2;
+    static constexpr uint32_t LOAD_PIPE_MBAR_OFFSET = dKV::TICKET_MBAR_OFFSET + (dKV::TICKET_MBARS * 8);
+
+    // store pipe
+    static constexpr uint32_t STORE_PIPE_DEPTH = LOAD_PIPE_DEPTH;
+    static constexpr uint32_t STORE_PIPE_BUFFER_SIZE = BM * TMA_K * sizeof(__nv_bfloat16);
+    static constexpr uint32_t STORE_PIPE_BUFFER_WIDTH = TMA_K * sizeof(__nv_bfloat16);
+
+    static constexpr uint32_t STORE_PIPE_MBARS = LOAD_PIPE_DEPTH;
+    static constexpr uint32_t STORE_PIPE_MBAR_OFFSET = LOAD_PIPE_MBAR_OFFSET + (LOAD_PIPE_MBARS * 8);
+
+    static constexpr uint32_t PIPE_BUFFER_OFFSET(uint32_t idx) {
+      constexpr uint32_t OFFSETS[LOAD_PIPE_DEPTH] = {
+        S::K_PIPE_OFFSET,
+        S::K_PIPE_OFFSET + (1 * LOAD_PIPE_BUFFER_SIZE),
+        S::K_PIPE_OFFSET + (2 * LOAD_PIPE_BUFFER_SIZE),
+        S::K_PIPE_OFFSET + (3 * LOAD_PIPE_BUFFER_SIZE),
+        S::Q_PIPE_OFFSET,
+        S::Q_PIPE_OFFSET + (1 * LOAD_PIPE_BUFFER_SIZE),
+        dP::dO_PIPE_OFFSET,
+        dP::dO_PIPE_OFFSET + (1 * LOAD_PIPE_BUFFER_SIZE),
+        dP::V_PIPE_OFFSET,
+        dP::V_PIPE_OFFSET + (1 * LOAD_PIPE_BUFFER_SIZE),
+        dP::V_PIPE_OFFSET + (2 * LOAD_PIPE_BUFFER_SIZE),
+        dP::V_PIPE_OFFSET + (3 * LOAD_PIPE_BUFFER_SIZE),
+        dQ::K_PIPE_OFFSET,
+        dQ::K_PIPE_OFFSET + (1 * LOAD_PIPE_BUFFER_SIZE),
+        dQ::K_PIPE_OFFSET + (2 * LOAD_PIPE_BUFFER_SIZE),
+        dQ::K_PIPE_OFFSET + (3 * LOAD_PIPE_BUFFER_SIZE),
+      };
+
+      return OFFSETS[idx];
+    }
+
+    // task pipe
+    static constexpr uint32_t TASK_PIPE_DEPTH = 2;
+    static constexpr uint32_t TASK_PIPE_MBARS = TASK_PIPE_DEPTH * 2;
+    static constexpr uint32_t TASK_PIPE_MBAR_OFFSET = STORE_PIPE_MBAR_OFFSET + (STORE_PIPE_MBARS * 8);
+
+    // tma stages
+    static constexpr uint32_t STAGES = BN / TMA_K;
+    static constexpr uint32_t SLOTS = LOAD_PIPE_DEPTH / STAGES;
+
+    // totals
+    static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + STORE_PIPE_MBARS + TASK_PIPE_MBARS;
+
+    static_assert(BM == dQ::BM);
+    static_assert(TMA_K == dQ::STORE_TMA_K);
+    static_assert(LOAD_PIPE_DEPTH % STAGES == 0);
+    static_assert(S::K_PIPE_DEPTH * S::K_PIPE_BUFFER_SIZE == 4 * LOAD_PIPE_BUFFER_SIZE);
+    static_assert(S::Q_PIPE_DEPTH * S::Q_PIPE_BUFFER_SIZE == 2 * LOAD_PIPE_BUFFER_SIZE);
+    static_assert(dP::V_PIPE_DEPTH * dP::V_PIPE_BUFFER_SIZE == 4 * LOAD_PIPE_BUFFER_SIZE);
+    static_assert(dP::dO_PIPE_DEPTH * dP::dO_PIPE_BUFFER_SIZE == 2 * LOAD_PIPE_BUFFER_SIZE);
+    static_assert(dQ::K_PIPE_DEPTH * dQ::K_PIPE_BUFFER_SIZE == 4 * LOAD_PIPE_BUFFER_SIZE);
+  };
+
   static constexpr uint32_t TICKET_STRIDE = 32;
 
   // prologue load
   static constexpr uint32_t PROLOGUE_LOAD_MBARS = 1;
-  static constexpr uint32_t PROLOGUE_LOAD_MBAR_OFFSET = dKV::TICKET_MBAR_OFFSET + (dKV::TICKET_MBARS * 8);
+  static constexpr uint32_t PROLOGUE_LOAD_MBAR_OFFSET = CVT::TASK_PIPE_MBAR_OFFSET + (CVT::TASK_PIPE_MBARS * 8);
 
   // tmem config
   static constexpr uint32_t TMEM_DEALLOC_MBARS = 1;
@@ -408,7 +477,7 @@ struct config {
   static constexpr uint32_t TASK_HEIGHT = dK::BM * 2;
 
   // totals
-  static constexpr uint32_t MBARS = S::MBARS + dP::MBARS + dQ::MBARS + P::MBARS + dS::MBARS + dK::MBARS + dV::MBARS + dKV::MBARS + PROLOGUE_LOAD_MBARS + TMEM_DEALLOC_MBARS + TASK_PIPE_MBARS;
+  static constexpr uint32_t MBARS = S::MBARS + dP::MBARS + dQ::MBARS + P::MBARS + dS::MBARS + dK::MBARS + dV::MBARS + dKV::MBARS + CVT::MBARS + PROLOGUE_LOAD_MBARS + TMEM_DEALLOC_MBARS + TASK_PIPE_MBARS;
   static constexpr uint32_t SMEM_SIZE = S::SMEM_SIZE + dP::SMEM_SIZE + dQ::SMEM_SIZE + P::SMEM_SIZE + dS::SMEM_SIZE + dK::SMEM_SIZE + dV::SMEM_SIZE + _STORE_PIPE_SIZE;
 
   // assert load pipe
@@ -437,7 +506,7 @@ struct config {
   static_assert(SMEM_SIZE == _LOAD_PIPE_SIZE + _dS_STAGE_SIZE + _STORE_PIPE_SIZE + _MISC_PIPE_SIZE);
 
   // assert static smem
-  static_assert((MBARS * 8) + sizeof(uint32_t) + (TASK_PIPE_DEPTH * sizeof(uint32_t)) <= 1024);
+  static_assert((MBARS * 8) + sizeof(uint32_t) + (TASK_PIPE_DEPTH * sizeof(uint32_t)) + (CVT::TASK_PIPE_DEPTH * sizeof(uint32_t)) <= 1024);
 
   static_assert(TASK_HEIGHT == 2 * S::BN);
   static_assert(S::BM == dQ::BK);
@@ -450,6 +519,7 @@ struct globals {
   const CUtensorMap v_tmap;
 
   const CUtensorMap dQ_tmap;
+  const CUtensorMap dQ_tmap_bf16;
   const CUtensorMap dK_tmap;
   const CUtensorMap dV_tmap;
   const CUtensorMap dO_tmap_dP;
@@ -467,6 +537,7 @@ struct globals {
   uint32_t* dKV_ticket_ptr;
 
   uint32_t* task_counter_ptr;
+  uint32_t* cvt_task_counter_ptr;
 
   uint32_t epoch;
 };
@@ -494,6 +565,37 @@ task decode_task(uint32_t task_id, uint32_t T, uint32_t d_model) {
   t.q_head = head_id % heads_per_sequence;
   t.kv_head = t.q_head / CONFIG::GQA_RATIO;
   t.row = t.b * T;
+  return t;
+}
+
+struct cvt_task {
+  uint32_t b;
+  uint32_t h;
+  uint32_t m_blk;
+};
+
+template<typename CONFIG>
+__device__ __forceinline__
+cvt_task decode_cvt_task(uint32_t task_id, uint32_t B, uint32_t T, uint32_t d_model) {
+  const uint32_t heads_per_sequence = d_model / CONFIG::D;
+  const uint32_t num_heads = B * heads_per_sequence;
+
+  const uint32_t tasks_per_head = T / CONFIG::CVT::BM;
+  const uint32_t head_idx = task_id / tasks_per_head;
+
+  uint32_t num_clusters;
+  asm volatile("mov.u32 %0, %%nclusterid.x;\n" : "=r"(num_clusters));
+
+  const uint32_t attn_tasks_per_head = T / CONFIG::TASK_HEIGHT;
+  const uint32_t num_in_flight_heads = min(num_heads, ((2 * num_clusters) + attn_tasks_per_head - 1) / attn_tasks_per_head);
+
+  const uint32_t num_finished_heads = num_heads - num_in_flight_heads;
+  const uint32_t head_id = (head_idx < num_finished_heads) ? (num_finished_heads - 1 - head_idx) : head_idx;
+
+  cvt_task t;
+  t.b = head_id / heads_per_sequence;
+  t.h = head_id % heads_per_sequence;
+  t.m_blk = task_id % tasks_per_head;
   return t;
 }
 
@@ -636,6 +738,10 @@ __global__ void kernel(const __grid_constant__ globals g) {
   // set up task pipe
   __shared__ uint32_t __task_pipe[CONFIG::TASK_PIPE_DEPTH];
   const uint32_t __task_pipe_base_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__task_pipe));
+
+  // set up cvt task pipe
+  __shared__ uint32_t __cvt_task_pipe[CONFIG::CVT::TASK_PIPE_DEPTH];
+  const uint32_t __cvt_task_pipe_base_addr = static_cast<uint32_t>(__cvta_generic_to_shared(__cvt_task_pipe));
 
   if (warp_id == 0 && elect_thread()) {
     {
@@ -959,6 +1065,44 @@ __global__ void kernel(const __grid_constant__ globals g) {
       asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(empty_mbar_addr), "r"(empty_count));
     }
 
+    {
+      const uint32_t load_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::LOAD_PIPE_MBAR_OFFSET;
+      const uint32_t store_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::STORE_PIPE_MBAR_OFFSET;
+      const uint32_t task_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::TASK_PIPE_MBAR_OFFSET;
+
+      // initialize cvt load pipe mbarriers
+      #pragma unroll
+      for (int i = 0; i < CONFIG::CVT::LOAD_PIPE_DEPTH; i++) {
+        // cta 0 / cta 1 cvt load warp sends tma completion signal to cta 0 / cta 1
+        const uint32_t full_mbar_addr = load_pipe_mbar_addr + (i * 16);
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(full_mbar_addr), "n"(1));
+
+        // cta 0 / cta 1 load warp 1 sends store read completion signal to cta 0 / cta 1
+        const uint32_t empty_mbar_addr = full_mbar_addr + 8;
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(empty_mbar_addr), "n"(1));
+      }
+
+      // initialize cvt store pipe mbarriers
+      #pragma unroll
+      for (int i = 0; i < CONFIG::CVT::STORE_PIPE_DEPTH; i++) {
+        // cta 0 / cta 1 softmax warpgroup warp sends store full signal to cta 0 / cta 1
+        const uint32_t full_mbar_addr = store_pipe_mbar_addr + (i * 8);
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(full_mbar_addr), "n"(1));
+      }
+
+      // initialize cvt task pipe mbarriers
+      #pragma unroll
+      for (int i = 0; i < CONFIG::CVT::TASK_PIPE_DEPTH; i++) {
+        // cta 0 / cta 1 cvt load warp sends task full signal to cta 0 / cta 1
+        const uint32_t full_mbar_addr = task_pipe_mbar_addr + (i * 16);
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(full_mbar_addr), "n"(1));
+
+        // cta 0 / cta 1 consumers (cvt store warp, softmax wg 0, softmax wg 1) send task empty signal to cta 0 / cta 1
+        const uint32_t empty_mbar_addr = full_mbar_addr + 8;
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(empty_mbar_addr), "n"(9));
+      }
+    }
+
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
 
@@ -1260,6 +1404,255 @@ __global__ void kernel(const __grid_constant__ globals g) {
           }
         }
       }
+
+      {
+        const uint64_t ticket_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.dQ_ticket_ptr));
+
+        const uint32_t num_cvt_tasks = g.B * (g.d_model / CONFIG::D) * (g.T / CONFIG::CVT::BM);
+
+        const uint32_t cvt_load_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::LOAD_PIPE_MBAR_OFFSET;
+        const uint32_t cvt_task_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::TASK_PIPE_MBAR_OFFSET;
+
+        uint32_t task_id = (cluster_id * CLUSTER_SIZE) + cta_rank;
+
+        // create cache policy
+        uint64_t cache_policy;
+        constexpr float fraction = 1.0f;
+        asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
+
+        // first four cvt tasks
+        #pragma unroll
+        for (int task_idx = 0; task_idx < CONFIG::CVT::SLOTS && task_id < num_cvt_tasks; task_idx++) {
+          const cvt_task task = decode_cvt_task<CONFIG>(task_id, g.B, g.T, g.d_model);
+          const uint32_t offset_m = (task.b * g.T) + (task.m_blk * CONFIG::CVT::BM);
+
+          // claim next task
+          uint32_t claim;
+          asm volatile("atom.relaxed.gpu.global.add.u32 %0, [%1], 1;\n" : "=r"(claim) : "l"(g.cvt_task_counter_ptr) : "memory");
+
+          // acquire ticket
+          const uint64_t ticket_addr = ticket_base_addr + ((((task.b * (g.d_model / CONFIG::D) + task.h) * (g.T / CONFIG::CVT::BM)) + task.m_blk) * CONFIG::TICKET_STRIDE * sizeof(uint32_t));
+          const uint32_t expected_ticket = (g.epoch + 1) * ((task.m_blk >> 2) + 1);
+          uint32_t ticket;
+          do {
+            asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(ticket) : "l"(ticket_addr) : "memory");
+            if (ticket != expected_ticket) __nanosleep(64);
+          } while (ticket != expected_ticket);
+
+          // order the dQ ticket acquire operation before all subsequent memory operations
+          asm volatile("fence.acquire.gpu;\n" ::: "memory");
+
+          // order all prior generic proxy reads before all subsequent async proxy reads
+          asm volatile("fence.proxy.async.global;\n" ::: "memory");
+
+          if (task_idx == 0) {
+            #pragma unroll
+            for (int i = 0; i < CONFIG::S::K_PIPE_DEPTH; i++) {
+              // wait on k mma mbarrier
+              const uint32_t k_mma_mbar_addr = k_pipe_mbar_addr_s + (i * 16) + 8;
+              mbarrier_try_wait(k_mma_mbar_addr, (bitfield >> 16) & 0x1);
+
+              #pragma unroll
+              for (int j = 0; j < CONFIG::S::K_PIPE_BUFFER_SIZE / CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE; j++) {
+                // cta 0 / cta 1 execute arrive / expect-tx operation on cta 0 / cta 1 cvt full mbarrier
+                const uint32_t full_mbar_addr = cvt_load_pipe_mbar_addr + (task_idx * CONFIG::CVT::STAGES * 16) + (((i * 2) + j) * 16);
+                asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 _, [%0], %1;\n"
+                            :: "r"(full_mbar_addr), "r"(CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE) : "memory");
+
+                // issue dQ tma
+                // cta 0 / cta 1 execute complete-tx operation on cta 0 / cta 1 cvt full mbarrier
+                const uint32_t buf_addr = __smem_base_addr + CONFIG::CVT::PIPE_BUFFER_OFFSET((task_idx * CONFIG::CVT::STAGES) + (i * 2) + j);
+                asm volatile("cp.async.bulk.tensor.4d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4, %5}], [%6], %7;\n"
+                            :: "r"(buf_addr), "l"((const void*)&g.dQ_tmap), "r"(0), "r"(i*2+j), "r"(task.h), "r"(offset_m), "r"(full_mbar_addr), "l"(cache_policy) : "memory");
+              }
+            }
+          } else if (task_idx == 1) {
+            #pragma unroll 
+            for (int i = 0; i < CONFIG::S::Q_PIPE_DEPTH; i++) {
+              // wait on q mma mbarrier
+              const uint32_t q_mma_mbar_addr = q_pipe_mbar_addr_s + (i * 16) + 8;
+              mbarrier_try_wait(q_mma_mbar_addr, (bitfield >> 17) & 0x1);
+
+              // cta 0 / cta 1 execute arrive / expect-tx operation on cta 0 / cta 1 cvt full mbarrier
+              const uint32_t full_mbar_addr = cvt_load_pipe_mbar_addr + (task_idx * CONFIG::CVT::STAGES * 16) + (i * 16);
+              asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 _, [%0], %1;\n"
+                          :: "r"(full_mbar_addr), "r"(CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE) : "memory");
+
+              // issue dQ tma
+              // cta 0 / cta 1 execute complete-tx operation on cta 0 / cta 1 cvt full mbarrier
+              const uint32_t buf_addr = __smem_base_addr + CONFIG::CVT::PIPE_BUFFER_OFFSET((task_idx * CONFIG::CVT::STAGES) + i);
+              asm volatile("cp.async.bulk.tensor.4d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4, %5}], [%6], %7;\n"
+                          :: "r"(buf_addr), "l"((const void*)&g.dQ_tmap), "r"(0), "r"(i), "r"(task.h), "r"(offset_m), "r"(full_mbar_addr), "l"(cache_policy) : "memory");
+            }
+
+            #pragma unroll 
+            for (int i = 0; i < CONFIG::dP::dO_PIPE_DEPTH; i++) {
+              // wait on dO mma mbarrier
+              const uint32_t dO_mma_mbar_addr = dO_pipe_mbar_addr_dP + (i * 16) + 8;
+              mbarrier_try_wait(dO_mma_mbar_addr, (bitfield >> 19) & 0x1);
+
+              // cta 0 / cta 1 execute arrive / expect-tx operation on cta 0 / cta 1 cvt full mbarrier
+              const uint32_t full_mbar_addr = cvt_load_pipe_mbar_addr + (task_idx * CONFIG::CVT::STAGES * 16) + ((i + 2) * 16);
+              asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 _, [%0], %1;\n"
+                          :: "r"(full_mbar_addr), "r"(CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE) : "memory");
+
+              // issue dQ tma
+              // cta 0 / cta 1 execute complete-tx operation on cta 0 / cta 1 cvt full mbarrier
+              const uint32_t buf_addr = __smem_base_addr + CONFIG::CVT::PIPE_BUFFER_OFFSET((task_idx * CONFIG::CVT::STAGES) + i + 2);
+              asm volatile("cp.async.bulk.tensor.4d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4, %5}], [%6], %7;\n"
+                          :: "r"(buf_addr), "l"((const void*)&g.dQ_tmap), "r"(0), "r"(i + 2), "r"(task.h), "r"(offset_m), "r"(full_mbar_addr), "l"(cache_policy) : "memory");
+            }
+          } else if (task_idx == 2) {
+            #pragma unroll
+            for (int i = 0; i < CONFIG::dP::V_PIPE_DEPTH; i++) {
+              // wait on v mma mbarrier
+              const uint32_t v_mma_mbar_addr = v_pipe_mbar_addr + (i * 16) + 8;
+              mbarrier_try_wait(v_mma_mbar_addr, (bitfield >> 18) & 0x1);
+
+              #pragma unroll
+              for (int j = 0; j < CONFIG::dP::V_PIPE_BUFFER_SIZE / CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE; j++) {
+                // cta 0 / cta 1 execute arrive / expect-tx operation on cta 0 / cta 1 cvt full mbarrier
+                const uint32_t full_mbar_addr = cvt_load_pipe_mbar_addr + (task_idx * CONFIG::CVT::STAGES * 16) + (((i * 2) + j) * 16);
+                asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 _, [%0], %1;\n"
+                            :: "r"(full_mbar_addr), "r"(CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE) : "memory");
+
+                // issue dQ tma
+                // cta 0 / cta 1 execute complete-tx operation on cta 0 / cta 1 cvt full mbarrier
+                const uint32_t buf_addr = __smem_base_addr + CONFIG::CVT::PIPE_BUFFER_OFFSET((task_idx * CONFIG::CVT::STAGES) + (i * 2) + j);
+                asm volatile("cp.async.bulk.tensor.4d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4, %5}], [%6], %7;\n"
+                            :: "r"(buf_addr), "l"((const void*)&g.dQ_tmap), "r"(0), "r"(i*2+j), "r"(task.h), "r"(offset_m), "r"(full_mbar_addr), "l"(cache_policy) : "memory");
+              }
+            }
+          } else if (task_idx == 3) {
+            const uint32_t k_pipe_mbar_addr_dQ = __mbar_base_addr + CONFIG::dQ::K_PIPE_MBAR_OFFSET;
+            const uint32_t dQ_store_pipe_k_mbar_addr = __mbar_base_addr + CONFIG::dQ::STORE_PIPE_K_EMPTY_MBAR_OFFSET;
+
+            #pragma unroll
+            for (int i = 0; i < CONFIG::dQ::K_PIPE_DEPTH; i++) {
+              // wait on k mma mbarrier
+              const uint32_t k_mma_mbar_addr = k_pipe_mbar_addr_dQ + (i * 16) + 8;
+              mbarrier_try_wait(k_mma_mbar_addr, (bitfield >> 20) & 0x1);
+
+              // wait on dQ store empty mbarrier
+              const uint32_t dQ_store_empty_mbar_addr = dQ_store_pipe_k_mbar_addr + (i * 8);
+              mbarrier_try_wait(dQ_store_empty_mbar_addr, (bitfield >> 21) & 0x1);
+
+              #pragma unroll
+              for (int j = 0; j < CONFIG::dQ::K_PIPE_BUFFER_SIZE / CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE; j++) {
+                // cta 0 / cta 1 execute arrive / expect-tx operation on cta 0 / cta 1 cvt full mbarrier
+                const uint32_t full_mbar_addr = cvt_load_pipe_mbar_addr + (task_idx * CONFIG::CVT::STAGES * 16) + (((i * 2) + j) * 16);
+                asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 _, [%0], %1;\n"
+                            :: "r"(full_mbar_addr), "r"(CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE) : "memory");
+
+                // issue dQ tma
+                // cta 0 / cta 1 execute complete-tx operation on cta 0 / cta 1 cvt full mbarrier
+                const uint32_t buf_addr = __smem_base_addr + CONFIG::CVT::PIPE_BUFFER_OFFSET((task_idx * CONFIG::CVT::STAGES) + (i * 2) + j);
+                asm volatile("cp.async.bulk.tensor.4d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4, %5}], [%6], %7;\n"
+                            :: "r"(buf_addr), "l"((const void*)&g.dQ_tmap), "r"(0), "r"(i*2+j), "r"(task.h), "r"(offset_m), "r"(full_mbar_addr), "l"(cache_policy) : "memory");
+              }
+            }
+          }
+
+          // wait on task empty mbarrier
+          const uint32_t task_empty_mbar_addr = cvt_task_pipe_mbar_addr + (((bitfield >> 2) & 0x1) * 16) + 8;
+          mbarrier_try_wait(task_empty_mbar_addr, (bitfield >> 23) & 0x1);
+
+          uint32_t num_clusters;
+          asm volatile("mov.u32 %0, %%nclusterid.x;\n" : "=r"(num_clusters));
+
+          task_id = (num_clusters * CLUSTER_SIZE) + (claim - (g.epoch * num_cvt_tasks));
+
+          // store task id (rmem -> smem)
+          const uint32_t task_buf_addr = __cvt_task_pipe_base_addr + (((bitfield >> 2) & 0x1) * sizeof(uint32_t));
+          asm volatile("st.shared::cta.u32 [%0], %1;\n" :: "r"(task_buf_addr), "r"(task_id) : "memory");
+
+          // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 task full mbarrier
+          const uint32_t task_full_mbar_addr = task_empty_mbar_addr - 8;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(task_full_mbar_addr) : "memory");
+
+          // flip cvt task parity
+          bitfield ^= (0x1 << 2);
+
+          // flip cvt task empty phase when cycle through cvt task pipe buffers
+          if (!((bitfield >> 2) & 0x1)) {
+            bitfield ^= (0x1 << 23);
+          }
+        }
+
+        #pragma unroll 4
+        for (int task_idx = 0; task_id < num_cvt_tasks; task_idx++) {
+          const uint32_t slot = task_idx % CONFIG::CVT::SLOTS;
+          const cvt_task task = decode_cvt_task<CONFIG>(task_id, g.B, g.T, g.d_model);
+          const uint32_t offset_m = (task.b * g.T) + (task.m_blk * CONFIG::CVT::BM);
+
+          // claim next task
+          uint32_t claim;
+          asm volatile("atom.relaxed.gpu.global.add.u32 %0, [%1], 1;\n" : "=r"(claim) : "l"(g.cvt_task_counter_ptr) : "memory");
+
+          // acquire ticket
+          const uint64_t ticket_addr = ticket_base_addr + ((((task.b * (g.d_model / CONFIG::D) + task.h) * (g.T / CONFIG::CVT::BM)) + task.m_blk) * CONFIG::TICKET_STRIDE * sizeof(uint32_t));
+          const uint32_t expected_ticket = (g.epoch + 1) * ((task.m_blk >> 2) + 1);
+          uint32_t ticket;
+          do {
+            asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];\n" : "=r"(ticket) : "l"(ticket_addr) : "memory");
+            if (ticket != expected_ticket) __nanosleep(64);
+          } while (ticket != expected_ticket);
+
+          // order the dQ ticket acquire operation before all subsequent memory operations
+          asm volatile("fence.acquire.gpu;\n" ::: "memory");
+
+          // order all prior generic proxy reads before all subsequent async proxy reads
+          asm volatile("fence.proxy.async.global;\n" ::: "memory");
+
+          #pragma unroll
+          for (int iter_stage = 0; iter_stage < CONFIG::CVT::STAGES; iter_stage++) {
+            // wait on cvt empty mbarrier
+            const uint32_t empty_mbar_addr = cvt_load_pipe_mbar_addr + (slot * CONFIG::CVT::STAGES * 16) + (iter_stage * 16) + 8;
+            mbarrier_try_wait(empty_mbar_addr, (bitfield >> 3) & 0x1);
+
+            // cta 0 / cta 1 executes arrive / expect-tx operation on cta 0 / cta 1 cvt full mbarrier
+            const uint32_t full_mbar_addr = empty_mbar_addr - 8;
+            asm volatile("mbarrier.arrive.expect_tx.relaxed.cta.shared::cta.b64 _, [%0], %1;\n"
+                        :: "r"(full_mbar_addr), "r"(CONFIG::CVT::LOAD_PIPE_BUFFER_SIZE) : "memory");
+
+            // issue dQ tma
+            // cta 0 / cta 1 executes complete-tx operation on cta 0 / cta 1 cvt full mbarrier
+            const uint32_t buf_addr = __smem_base_addr + CONFIG::CVT::PIPE_BUFFER_OFFSET((slot * CONFIG::CVT::STAGES) + iter_stage);
+            asm volatile("cp.async.bulk.tensor.4d.shared::cta.global.mbarrier::complete_tx::bytes.cta_group::2.L2::cache_hint [%0], [%1, {%2, %3, %4, %5}], [%6], %7;\n"
+                        :: "r"(buf_addr), "l"((const void*)&g.dQ_tmap), "r"(0), "r"(iter_stage), "r"(task.h), "r"(offset_m), "r"(full_mbar_addr), "l"(cache_policy) : "memory");
+          }
+
+          // wait on task empty mbarrier
+          const uint32_t task_empty_mbar_addr = cvt_task_pipe_mbar_addr + (((bitfield >> 2) & 0x1) * 16) + 8;
+          mbarrier_try_wait(task_empty_mbar_addr, (bitfield >> 23) & 0x1);
+
+          uint32_t num_clusters;
+          asm volatile("mov.u32 %0, %%nclusterid.x;\n" : "=r"(num_clusters));
+
+          task_id = (num_clusters * CLUSTER_SIZE) + (claim - (g.epoch * num_cvt_tasks));
+
+          // store task id (rmem -> smem)
+          const uint32_t task_buf_addr = __cvt_task_pipe_base_addr + (((bitfield >> 2) & 0x1) * sizeof(uint32_t));
+          asm volatile("st.shared::cta.u32 [%0], %1;\n" :: "r"(task_buf_addr), "r"(task_id) : "memory");
+
+          // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 task full mbarrier
+          const uint32_t task_full_mbar_addr = task_empty_mbar_addr - 8;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(task_full_mbar_addr) : "memory");
+
+          // flip cvt task parity
+          bitfield ^= (0x1 << 2);
+
+          // flip cvt task empty phase when cycle through cvt task pipe buffers
+          if (!((bitfield >> 2) & 0x1)) {
+            bitfield ^= (0x1 << 23);
+          }
+
+          // flip cvt empty phase when cycle through cvt load pipe slots
+          if (slot + 1 == CONFIG::CVT::SLOTS) {
+            bitfield ^= (0x1 << 3);
+          }
+        }
+      }
     } else if (warp_id == 1 && elect_thread()) {
       // create evict last cache policy
       uint64_t evict_last_cache_policy;
@@ -1351,6 +1744,99 @@ __global__ void kernel(const __grid_constant__ globals g) {
         // flip task full phase when cycle through task pipe buffers
         if (!((bitfield >> 1) & 0x1)) {
           bitfield ^= (0x1 << 2);
+        }
+      }
+
+      {
+        const uint32_t num_cvt_tasks = g.B * (g.d_model / CONFIG::D) * (g.T / CONFIG::CVT::BM);
+
+        const uint32_t task_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::TASK_PIPE_MBAR_OFFSET;
+        const uint32_t __load_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::LOAD_PIPE_MBAR_OFFSET;
+        const uint32_t __store_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::STORE_PIPE_MBAR_OFFSET;
+
+        uint32_t task_id = (cluster_id * CLUSTER_SIZE) + cta_rank;
+
+        // create cache policy
+        uint64_t cache_policy;
+        constexpr float fraction = 1.0f;
+        asm volatile("createpolicy.fractional.L2::evict_first.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
+
+        #pragma unroll 4
+        for (int task_idx = 0; task_id < num_cvt_tasks; task_idx++) {
+          const cvt_task task = decode_cvt_task<CONFIG>(task_id, g.B, g.T, g.d_model);
+          const uint32_t offset_m = (task.b * g.T) + (task.m_blk * CONFIG::CVT::BM);
+
+          const uint32_t slot = task_idx % CONFIG::CVT::SLOTS;
+          const uint32_t load_pipe_mbar_addr = __load_pipe_mbar_addr + (slot * CONFIG::CVT::STAGES * 16);
+          const uint32_t store_pipe_mbar_addr = __store_pipe_mbar_addr + (slot * CONFIG::CVT::STAGES * 8);
+
+          #pragma unroll
+          for (int iter_stage = 0; iter_stage < CONFIG::CVT::STAGES; iter_stage++) {
+            // wait on cvt full mbarrier
+            const uint32_t full_mbar_addr = store_pipe_mbar_addr + (iter_stage * 8);
+            mbarrier_try_wait(full_mbar_addr, (bitfield >> 5) & 0x1);
+
+            // issue tma store (smem -> gmem)
+            const uint32_t store_buf_addr = __smem_base_addr + CONFIG::CVT::PIPE_BUFFER_OFFSET((slot * CONFIG::CVT::STAGES) + iter_stage);
+            asm volatile("cp.async.bulk.tensor.4d.global.shared::cta.bulk_group.L2::cache_hint [%0, {%1, %2, %3, %4}], [%5], %6;\n"
+                        :: "l"((const void*)&g.dQ_tmap_bf16), "r"(0), "r"(iter_stage), "r"(task.h), "r"(offset_m), "r"(store_buf_addr), "l"(cache_policy) : "memory");
+
+            // commit tma store
+            asm volatile("cp.async.bulk.commit_group;\n");
+          }
+
+          // guarantee tma store has finished reading store pipe buffer 0 smem
+          asm volatile("cp.async.bulk.wait_group.read 3;\n" ::: "memory");
+
+          // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 buffer 0 cvt empty mbarrier
+          const uint32_t empty_mbar_addr_buf_0 = load_pipe_mbar_addr + 8;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(empty_mbar_addr_buf_0) : "memory");
+
+          // guarantee tma store has finished reading store pipe buffer 1 smem
+          asm volatile("cp.async.bulk.wait_group.read 2;\n" ::: "memory");
+
+          // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 buffer 1 cvt empty mbarrier
+          const uint32_t empty_mbar_addr_buf_1 = empty_mbar_addr_buf_0 + 16;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(empty_mbar_addr_buf_1) : "memory");
+
+          // guarantee tma store has finished reading store pipe buffer 2 smem
+          asm volatile("cp.async.bulk.wait_group.read 1;\n" ::: "memory");
+
+          // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 buffer 2 cvt empty mbarrier
+          const uint32_t empty_mbar_addr_buf_2 = empty_mbar_addr_buf_1 + 16;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(empty_mbar_addr_buf_2) : "memory");
+
+          // guarantee tma store has finished reading store pipe buffer 3 smem
+          asm volatile("cp.async.bulk.wait_group.read 0;\n" ::: "memory");
+
+          // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 buffer 3 cvt empty mbarrier
+          const uint32_t empty_mbar_addr_buf_3 = empty_mbar_addr_buf_2 + 16;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(empty_mbar_addr_buf_3) : "memory");
+
+          // wait on task full mbarrier
+          const uint32_t task_full_mbar_addr = task_pipe_mbar_addr + (((bitfield >> 3) & 0x1) * 16);
+          mbarrier_try_wait(task_full_mbar_addr, (bitfield >> 4) & 0x1);
+
+          // load task id (smem -> rmem)
+          const uint32_t task_buf_addr = __cvt_task_pipe_base_addr + (((bitfield >> 3) & 0x1) * sizeof(uint32_t));
+          asm volatile("ld.shared::cta.u32 %0, [%1];\n" : "=r"(task_id) : "r"(task_buf_addr) : "memory");
+
+          // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 task empty mbarrier
+          const uint32_t task_empty_mbar_addr = task_full_mbar_addr + 8;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(task_empty_mbar_addr) : "memory");
+
+          // flip cvt task parity
+          bitfield ^= (0x1 << 3);
+
+          // flip cvt task full phase when cycle through cvt task pipe buffers
+          if (!((bitfield >> 3) & 0x1)) {
+            bitfield ^= (0x1 << 4);
+          }
+
+          // flip cvt full phase when cycle through cvt store pipe slots
+          if (slot + 1 == CONFIG::CVT::SLOTS) {
+            bitfield ^= (0x1 << 5);
+          }
         }
       }
     } else if (cta_rank == 0 && warp_id == 2 && elect_thread()) {
@@ -5126,6 +5612,141 @@ __global__ void kernel(const __grid_constant__ globals g) {
         bitfield ^= (0x1 << 7);
       }
     }
+
+    {
+      const uint32_t num_cvt_tasks = g.B * (g.d_model / CONFIG::D) * (g.T / CONFIG::CVT::BM);
+
+      const uint32_t row = lane_id & 0x7;
+      const uint32_t load_lane_offset = ((lane_id >> 3) * 8 * CONFIG::CVT::LOAD_PIPE_BUFFER_WIDTH) + (row * CONFIG::CVT::LOAD_PIPE_BUFFER_WIDTH);
+      const uint32_t store_lane_offset = ((lane_id >> 3) * 8 * CONFIG::CVT::STORE_PIPE_BUFFER_WIDTH) + (row * CONFIG::CVT::STORE_PIPE_BUFFER_WIDTH);
+
+      const uint32_t task_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::TASK_PIPE_MBAR_OFFSET;
+      const uint32_t __load_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::LOAD_PIPE_MBAR_OFFSET;
+      const uint32_t __store_pipe_mbar_addr = __mbar_base_addr + CONFIG::CVT::STORE_PIPE_MBAR_OFFSET;
+
+      const uint32_t buf_idx_0 = (softmax_warpgroup_id * CONFIG::CVT::STAGES) + softmax_warp_id;
+      const uint32_t buf_idx_1 = buf_idx_0 + (2 * CONFIG::CVT::STAGES);
+
+      uint32_t buf_offset_0 = 0;
+      uint32_t buf_offset_1 = 0;
+      #pragma unroll
+      for (int i = 0; i < CONFIG::CVT::LOAD_PIPE_DEPTH; i++) {
+        if (i == buf_idx_0) {
+          buf_offset_0 = CONFIG::CVT::PIPE_BUFFER_OFFSET(i);
+        }
+        if (i == buf_idx_1) {
+          buf_offset_1 = CONFIG::CVT::PIPE_BUFFER_OFFSET(i);
+        } 
+      }
+
+      const uint32_t buf_addr_0 = __smem_base_addr + buf_offset_0;
+      const uint32_t buf_addr_1 = __smem_base_addr + buf_offset_1;
+
+      const uint32_t full_mbar_addr_0 = __load_pipe_mbar_addr + (buf_idx_0 * 16);
+      const uint32_t full_mbar_addr_1 = __load_pipe_mbar_addr + (buf_idx_1 * 16);
+
+      const uint32_t store_full_mbar_addr_0 = __store_pipe_mbar_addr + (buf_idx_0 * 8);
+      const uint32_t store_full_mbar_addr_1 = __store_pipe_mbar_addr + (buf_idx_1 * 8);
+
+      uint32_t task_id = (cluster_id * CLUSTER_SIZE) + cta_rank;
+
+      #pragma unroll 1
+      for (int task_idx = 0; task_id < num_cvt_tasks; task_idx++) {
+        const uint32_t slot = task_idx % CONFIG::CVT::SLOTS;
+
+        if (((bitfield >> 10) & 0x1) == softmax_warpgroup_id) {
+          const bool second_slot = (slot >> 1) & 0x1;
+          const uint32_t buf_base_addr = second_slot ? buf_addr_1 : buf_addr_0;
+
+          // wait on cvt full mbarrier
+          const uint32_t full_mbar_addr = second_slot ? full_mbar_addr_1 : full_mbar_addr_0;
+          mbarrier_try_wait(full_mbar_addr, (bitfield >> 12) & 0x1);
+
+          // load dQ (smem -> rmem)
+          float dQ[CONFIG::CVT::BM / WARP_SIZE][CONFIG::CVT::TMA_K];
+          #pragma unroll
+          for (int m = 0; m < CONFIG::CVT::BM / WARP_SIZE; m++) {
+            const uint32_t load_swizzle_base_addr = buf_base_addr + (m * 32 * CONFIG::CVT::LOAD_PIPE_BUFFER_WIDTH) + load_lane_offset;
+
+            #pragma unroll
+            for (int n = 0; n < CONFIG::CVT::TMA_K >> 2; n++) {
+              const uint32_t swizzle_col = n ^ row;
+              const uint32_t swizzle_addr = load_swizzle_base_addr + (swizzle_col * 16);
+              const uint32_t idx = n * 4;
+              asm volatile("ld.shared::cta.v4.b32 {%0, %1, %2, %3}, [%4];\n"
+                          : "=f"(dQ[m][idx]), "=f"(dQ[m][idx+1]), "=f"(dQ[m][idx+2]), "=f"(dQ[m][idx+3]) : "r"(swizzle_addr) : "memory");
+            }
+          }
+
+          // f32 -> bf16
+          uint32_t dQ_bf16[CONFIG::CVT::BM / WARP_SIZE][CONFIG::CVT::TMA_K >> 1];
+          #pragma unroll
+          for (int m = 0; m < CONFIG::CVT::BM / WARP_SIZE; m++) {
+            #pragma unroll
+            for (int i = 0; i < CONFIG::CVT::TMA_K >> 1; i++) {
+              asm volatile("cvt.rn.bf16x2.f32 %0, %1, %2;\n" : "=r"(dQ_bf16[m][i]) : "f"(dQ[m][i*2+1]), "f"(dQ[m][i*2]));
+            }
+          }
+
+          // order all prior generic proxy reads before all subsequent generic proxy writes
+          asm volatile("bar.warp.sync %0;\n" :: "n"(0xFFFFFFFF) : "memory");
+
+          // store dQ (rmem -> smem)
+          #pragma unroll
+          for (int m = 0; m < CONFIG::CVT::BM / WARP_SIZE; m++) {
+            const uint32_t store_swizzle_base_addr = buf_base_addr + (m * 32 * CONFIG::CVT::STORE_PIPE_BUFFER_WIDTH) + store_lane_offset;
+
+            #pragma unroll
+            for (int n = 0; n < CONFIG::CVT::TMA_K >> 3; n++) {
+              const uint32_t swizzle_col = n ^ (row >> 1);
+              const uint32_t swizzle_addr = store_swizzle_base_addr + (swizzle_col * 16);
+              const uint32_t idx = n * 4;
+              asm volatile("st.shared::cta.v4.b32 [%0], {%1, %2, %3, %4};\n"
+                          :: "r"(swizzle_addr), "r"(dQ_bf16[m][idx]), "r"(dQ_bf16[m][idx+1]), "r"(dQ_bf16[m][idx+2]), "r"(dQ_bf16[m][idx+3]) : "memory");
+            }
+          }
+
+          // order all prior generic proxy writes before all subsequent async proxy reads
+          asm volatile("fence.proxy.async.shared::cta;\n" ::: "memory");
+
+          // order all prior generic proxy writes before all subsequent generic proxy writes
+          asm volatile("bar.warp.sync %0;\n" :: "n"(0xFFFFFFFF) : "memory");
+
+          if (elect_thread()) {
+            // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 store full mbarrier
+            const uint32_t store_full_mbar_addr = second_slot ? store_full_mbar_addr_1 : store_full_mbar_addr_0;
+            asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(store_full_mbar_addr) : "memory");
+          }
+        }
+
+        // wait on task full mbarrier
+        const uint32_t task_full_mbar_addr = task_pipe_mbar_addr + (((bitfield >> 10) & 0x1) * 16);
+        mbarrier_try_wait(task_full_mbar_addr, (bitfield >> 11) & 0x1);
+
+        // load task id (smem -> rmem)
+        const uint32_t task_buf_addr = __cvt_task_pipe_base_addr + (((bitfield >> 10) & 0x1) * sizeof(uint32_t));
+        asm volatile("ld.shared::cta.u32 %0, [%1];\n" : "=r"(task_id) : "r"(task_buf_addr) : "memory");
+
+        // cta 0 / cta 1 executes arrive operation on cta 0 / cta 1 task empty mbarrier
+        if (elect_thread()) {
+          const uint32_t task_empty_mbar_addr = task_full_mbar_addr + 8;
+          asm volatile("mbarrier.arrive.release.cta.shared::cta.b64 _, [%0];\n" :: "r"(task_empty_mbar_addr) : "memory");
+        }
+
+        // flip cvt task parity
+        bitfield ^= (0x1 << 10);
+
+        // flip cvt task full phase when cycle through cvt task pipe buffers
+        if (!((bitfield >> 10) & 0x1)) {
+          bitfield ^= (0x1 << 11);
+        }
+
+        // flip cvt full phase when cycle through cvt store pipe slots
+        if (slot + 1 == CONFIG::CVT::SLOTS) {
+          bitfield ^= (0x1 << 12);
+        }
+      }
+    }
   } else {
     // relinquish registers
     asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;\n" :: "n"(104));
@@ -5834,7 +6455,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
   const size_t size_delta = size_t(B) * T * h;
   const size_t size_dQ_ticket = size_t(B) * h * (T / CONFIG::S::BN) * 2 * CONFIG::TICKET_STRIDE;
   const size_t size_dKV_ticket = size_t(B) * h_kv * (T / CONFIG::S::BN) * CONFIG::TICKET_STRIDE;
-  const size_t cache_footprint = (2 * size_qo * sizeof(__nv_bfloat16)) + (size_qo * sizeof(float)) + (2 * size_kv * sizeof(__nv_bfloat16))
+  const size_t cache_footprint = (2 * size_qo * sizeof(__nv_bfloat16)) + (size_qo * sizeof(float)) + (size_qo * sizeof(__nv_bfloat16)) + (2 * size_kv * sizeof(__nv_bfloat16))
                                + (2 * size_kv * sizeof(__nv_bfloat16)) + (size_lse * sizeof(float)) + (size_delta * sizeof(float));
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
@@ -5845,6 +6466,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
   std::vector<__nv_bfloat16*> v_ptrs(buf_count);
 
   std::vector<float*> dQ_ptrs(buf_count);
+  std::vector<__nv_bfloat16*> dQ_bf16_ptrs(buf_count);
   std::vector<__nv_bfloat16*> dK_ptrs(buf_count);
   std::vector<__nv_bfloat16*> dV_ptrs(buf_count);
   std::vector<__nv_bfloat16*> dO_ptrs(buf_count);
@@ -5855,6 +6477,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
   std::vector<uint32_t*> dQ_ticket_ptrs(buf_count);
   std::vector<uint32_t*> dKV_ticket_ptrs(buf_count);
   std::vector<uint32_t*> task_counter_ptrs(buf_count);
+  std::vector<uint32_t*> cvt_task_counter_ptrs(buf_count);
 
   for (size_t i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&q_ptrs[i], size_qo * sizeof(__nv_bfloat16)));
@@ -5862,6 +6485,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
     CHECK_CUDA(cudaMalloc(&v_ptrs[i], size_kv * sizeof(__nv_bfloat16)));
 
     CHECK_CUDA(cudaMalloc(&dQ_ptrs[i], size_qo * sizeof(float)));
+    CHECK_CUDA(cudaMalloc(&dQ_bf16_ptrs[i], size_qo * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&dK_ptrs[i], size_kv * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&dV_ptrs[i], size_kv * sizeof(__nv_bfloat16)));
     CHECK_CUDA(cudaMalloc(&dO_ptrs[i], size_qo * sizeof(__nv_bfloat16)));
@@ -5872,6 +6496,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
     CHECK_CUDA(cudaMalloc(&dQ_ticket_ptrs[i], size_dQ_ticket * sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&dKV_ticket_ptrs[i], size_dKV_ticket * sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&task_counter_ptrs[i], sizeof(uint32_t)));
+    CHECK_CUDA(cudaMalloc(&cvt_task_counter_ptrs[i], sizeof(uint32_t)));
   }
   std::cout << "Allocated device memory" << std::endl;
 
@@ -5883,6 +6508,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(v_ptrs[i], size_kv, seed + i * 100 + 2, -1.0f, 1.0f);
 
     util::fill<float, util::FillMode::CONSTANT>(dQ_ptrs[i], size_qo, 0.0f);
+    util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(dQ_bf16_ptrs[i], size_qo, 0.0f);
     util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(dK_ptrs[i], size_kv, 0.0f);
     util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(dV_ptrs[i], size_kv, 0.0f);
     util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(dO_ptrs[i], size_qo, seed + i * 100 + 3, -1.0f, 1.0f);
@@ -5893,6 +6519,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
     util::fill<uint32_t, util::FillMode::CONSTANT>(dQ_ticket_ptrs[i], size_dQ_ticket, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(dKV_ticket_ptrs[i], size_dKV_ticket, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(task_counter_ptrs[i], 1, 0.0f);
+    util::fill<uint32_t, util::FillMode::CONSTANT>(cvt_task_counter_ptrs[i], 1, 0.0f);
   }
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
@@ -5907,6 +6534,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
   std::vector<CUtensorMap> v_tmaps(buf_count);
 
   std::vector<CUtensorMap> dQ_tmaps(buf_count);
+  std::vector<CUtensorMap> dQ_tmaps_bf16(buf_count);
   std::vector<CUtensorMap> dK_tmaps(buf_count);
   std::vector<CUtensorMap> dV_tmaps(buf_count);
   std::vector<CUtensorMap> dO_tmaps_dP(buf_count);
@@ -5918,6 +6546,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
     init_mha_tensor_map<__nv_bfloat16, CONFIG::dP::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&v_tmaps[i], v_ptrs[i], size_t(B) * T, h_kv, CONFIG::D);
 
     init_mha_tensor_map<float, CONFIG::dQ::BM, CONFIG::dQ::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_FLOAT32>(&dQ_tmaps[i], dQ_ptrs[i], size_t(B) * T, h, CONFIG::D);
+    init_mha_tensor_map<__nv_bfloat16, CONFIG::CVT::BM, CONFIG::CVT::TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dQ_tmaps_bf16[i], dQ_bf16_ptrs[i], size_t(B) * T, h, CONFIG::D);
     init_mha_tensor_map<__nv_bfloat16, CONFIG::dKV::BM, CONFIG::dKV::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dK_tmaps[i], dK_ptrs[i], size_t(B) * T, h_kv, CONFIG::D);
     init_mha_tensor_map<__nv_bfloat16, CONFIG::dKV::BM, CONFIG::dKV::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dV_tmaps[i], dV_ptrs[i], size_t(B) * T, h_kv, CONFIG::D);
 
@@ -5927,7 +6556,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{q_tmaps_s[i], q_tmaps_dK[i], k_tmaps[i], v_tmaps[i], dQ_tmaps[i], dK_tmaps[i], dV_tmaps[i], dO_tmaps_dP[i], dO_tmaps_dV[i], lse_ptrs[i], delta_ptrs[i], B, T, d_model, d_kv, dQ_ticket_ptrs[i], dKV_ticket_ptrs[i], task_counter_ptrs[i], 0});
+    g.push_back(globals{q_tmaps_s[i], q_tmaps_dK[i], k_tmaps[i], v_tmaps[i], dQ_tmaps[i], dQ_tmaps_bf16[i], dK_tmaps[i], dV_tmaps[i], dO_tmaps_dP[i], dO_tmaps_dV[i], lse_ptrs[i], delta_ptrs[i], B, T, d_model, d_kv, dQ_ticket_ptrs[i], dKV_ticket_ptrs[i], task_counter_ptrs[i], cvt_task_counter_ptrs[i], 0});
   }
 
   // set kernel attributes
@@ -6024,6 +6653,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
     CHECK_CUDA(cudaFree(v_ptrs[i]));
 
     CHECK_CUDA(cudaFree(dQ_ptrs[i]));
+    CHECK_CUDA(cudaFree(dQ_bf16_ptrs[i]));
     CHECK_CUDA(cudaFree(dK_ptrs[i]));
     CHECK_CUDA(cudaFree(dV_ptrs[i]));
     CHECK_CUDA(cudaFree(dO_ptrs[i]));
@@ -6034,6 +6664,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv)
     CHECK_CUDA(cudaFree(dQ_ticket_ptrs[i]));
     CHECK_CUDA(cudaFree(dKV_ticket_ptrs[i]));
     CHECK_CUDA(cudaFree(task_counter_ptrs[i]));
+    CHECK_CUDA(cudaFree(cvt_task_counter_ptrs[i]));
   }
 }
 
@@ -6050,7 +6681,7 @@ int main() {
 template<typename CONFIG>
 __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_ptr,
                    __nv_bfloat16* dO_ptr, float* lse_ptr, float* delta_ptr,
-                   float* dQ_ptr, __nv_bfloat16* dK_ptr, __nv_bfloat16* dV_ptr,
+                   __nv_bfloat16* dQ_bf16_ptr, __nv_bfloat16* dK_ptr, __nv_bfloat16* dV_ptr,
                    uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, cudaStream_t stream) {
   const uint32_t h = d_model / CONFIG::D;
   const uint32_t h_kv = d_kv / CONFIG::D;
@@ -6073,6 +6704,16 @@ __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_
   CHECK_CUDA(cudaMallocAsync(&task_counter_ptr, sizeof(uint32_t), stream));
   CHECK_CUDA(cudaMemsetAsync(task_counter_ptr, 0, sizeof(uint32_t), stream));
 
+  // allocate + zero cvt task counter
+  uint32_t* cvt_task_counter_ptr;
+  CHECK_CUDA(cudaMallocAsync(&cvt_task_counter_ptr, sizeof(uint32_t), stream));
+  CHECK_CUDA(cudaMemsetAsync(cvt_task_counter_ptr, 0, sizeof(uint32_t), stream));
+
+  // allocate fp32 dQ accumulator
+  const size_t size_qo = size_t(B) * T * d_model;
+  float* dQ_ptr;
+  CHECK_CUDA(cudaMallocAsync(&dQ_ptr, size_qo * sizeof(float), stream));
+
   // prepare kernel inputs
   constexpr uint32_t Q_BOX_HEIGHT_S = CONFIG::S::BN >> 1;
   constexpr uint32_t dO_BOX_HEIGHT_dP = CONFIG::dP::BN >> 1;
@@ -6083,6 +6724,7 @@ __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_
   CUtensorMap v_tmap;
 
   CUtensorMap dQ_tmap;
+  CUtensorMap dQ_tmap_bf16;
   CUtensorMap dK_tmap;
   CUtensorMap dV_tmap;
   CUtensorMap dO_tmap_dP;
@@ -6094,13 +6736,14 @@ __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_
   init_mha_tensor_map<__nv_bfloat16, CONFIG::dP::BM, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&v_tmap, v_ptr, size_t(B) * T, h_kv, CONFIG::D);
 
   init_mha_tensor_map<float, CONFIG::dQ::BM, CONFIG::dQ::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_FLOAT32>(&dQ_tmap, dQ_ptr, size_t(B) * T, h, CONFIG::D);
+  init_mha_tensor_map<__nv_bfloat16, CONFIG::CVT::BM, CONFIG::CVT::TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dQ_tmap_bf16, dQ_bf16_ptr, size_t(B) * T, h, CONFIG::D);
   init_mha_tensor_map<__nv_bfloat16, CONFIG::dKV::BM, CONFIG::dKV::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dK_tmap, dK_ptr, size_t(B) * T, h_kv, CONFIG::D);
   init_mha_tensor_map<__nv_bfloat16, CONFIG::dKV::BM, CONFIG::dKV::STORE_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dV_tmap, dV_ptr, size_t(B) * T, h_kv, CONFIG::D);
 
   init_mha_tensor_map<__nv_bfloat16, dO_BOX_HEIGHT_dP, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dO_tmap_dP, dO_ptr, size_t(B) * T, h, CONFIG::D);
   init_mha_tensor_map<__nv_bfloat16, CONFIG::dV::BK, CONFIG::LOAD_TMA_K, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16>(&dO_tmap_dV, dO_ptr, size_t(B) * T, h, CONFIG::D);
 
-  globals g{q_tmap_s, q_tmap_dK, k_tmap, v_tmap, dQ_tmap, dK_tmap, dV_tmap, dO_tmap_dP, dO_tmap_dV, lse_ptr, delta_ptr, B, T, d_model, d_kv, dQ_ticket_ptr, dKV_ticket_ptr, task_counter_ptr, 0};
+  globals g{q_tmap_s, q_tmap_dK, k_tmap, v_tmap, dQ_tmap, dQ_tmap_bf16, dK_tmap, dV_tmap, dO_tmap_dP, dO_tmap_dV, lse_ptr, delta_ptr, B, T, d_model, d_kv, dQ_ticket_ptr, dKV_ticket_ptr, task_counter_ptr, cvt_task_counter_ptr, 0};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -6119,6 +6762,8 @@ __host__ void test(__nv_bfloat16* q_ptr, __nv_bfloat16* k_ptr, __nv_bfloat16* v_
   CHECK_CUDA(cudaFreeAsync(dQ_ticket_ptr, stream));
   CHECK_CUDA(cudaFreeAsync(dKV_ticket_ptr, stream));
   CHECK_CUDA(cudaFreeAsync(task_counter_ptr, stream));
+  CHECK_CUDA(cudaFreeAsync(cvt_task_counter_ptr, stream));
+  CHECK_CUDA(cudaFreeAsync(dQ_ptr, stream));
   CHECK_CUDA(cudaStreamSynchronize(stream));
 }
 
@@ -6133,7 +6778,7 @@ void test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor&
                   reinterpret_cast<__nv_bfloat16*>(dO.data_ptr<at::BFloat16>()),
                   lse_neg_log2.data_ptr<float>(),
                   delta.data_ptr<float>(),
-                  dQ.data_ptr<float>(),
+                  reinterpret_cast<__nv_bfloat16*>(dQ.data_ptr<at::BFloat16>()),
                   reinterpret_cast<__nv_bfloat16*>(dK.data_ptr<at::BFloat16>()),
                   reinterpret_cast<__nv_bfloat16*>(dV.data_ptr<at::BFloat16>()),
                   B, T, d_model, d_kv,
