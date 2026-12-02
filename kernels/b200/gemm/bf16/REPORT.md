@@ -1,6 +1,9 @@
 # bf16 GEMM Report
 In this report, I'll analyze the essential compute and data movement considerations of a standard GEMM kernel in terms of hardware utilization and energy consumption. I'll also do some SASS review at the end.
 
+## Benchmark
+![benchmark](docs/BENCH.png)
+
 ## Compute
 ### Hardware Utilization
 Let's count $\text{FLOPS}$. For this exercise we will consider the square GEMM where:
