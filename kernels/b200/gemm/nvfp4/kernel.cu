@@ -910,8 +910,8 @@ __host__
 int main() {
   // config<TASK_MODE, GROUP_SIZE, LOAD_PIPE_DEPTH>
   // benchmark<config<0, 0, 5>, 12000, 6000>(2048, 2048, 2048);
-  benchmark<config<0, 0, 5>, 12000, 6000>(4096, 4096, 4096);
-  // benchmark<config<0, 0, 5>, 12000, 6000>(8192, 8192, 8192);
+  // benchmark<config<0, 0, 5>, 12000, 6000>(4096, 4096, 4096);
+  benchmark<config<0, 0, 5>, 12000, 6000>(8192, 8192, 8192);
   // benchmark<config<2, 16, 4>, 1600, 800>(16384, 16384, 16384);
   // benchmark<config<2, 16, 4>, 200, 100>(32768, 32768, 32768);
 }
