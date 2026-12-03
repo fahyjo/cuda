@@ -14,7 +14,7 @@ static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 3;
 static constexpr uint32_t CLUSTER_SIZE = 2;
 static constexpr uint32_t NUM_CLUSTERS = 74;
 
-template<uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
+template<uint32_t _TASK_MODE, uint32_t _GROUP_SIZE, uint32_t _LOAD_PIPE_DEPTH>
 struct config {
   // output D tile dims
   static constexpr uint32_t BM = 128;
@@ -42,7 +42,7 @@ struct config {
   static constexpr uint32_t SF_TILE_WIDTH = 4;
 
   // load pipe
-  static constexpr uint32_t LOAD_PIPE_DEPTH = 5;
+  static constexpr uint32_t LOAD_PIPE_DEPTH = _LOAD_PIPE_DEPTH;
   static constexpr uint32_t LOAD_PIPE_OFFSET = 0;
 
   static constexpr uint32_t LOAD_PIPE_MBARS = LOAD_PIPE_DEPTH * 2;
@@ -86,6 +86,9 @@ struct config {
   // totals
   static constexpr uint32_t MBARS = LOAD_PIPE_MBARS + SF_LOAD_PIPE_MBARS + COMPUTE_PIPE_MBARS + TMEM_DEALLOC_MBARS;
   static constexpr uint32_t SMEM_SIZE = (LOAD_PIPE_DEPTH * LOAD_PIPE_BUFFER_SIZE) + (SF_LOAD_PIPE_DEPTH * SF_LOAD_PIPE_BUFFER_SIZE);
+
+  // dynamic + 1 KiB static smem must fit the 227 KiB per block opt-in limit
+  static_assert(SMEM_SIZE + 1024 <= 232448, "smem over the per block limit (LOAD_PIPE_DEPTH <= 6)");
 };
 
 struct globals {
@@ -905,12 +908,12 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
 
 __host__
 int main() {
-  // config<TASK_MODE, GROUP_SIZE>
-  benchmark<config<0, 0>, 12000, 6000>(2048, 2048, 2048);
-  benchmark<config<0, 0>, 12000, 6000>(4096, 4096, 4096);
-  benchmark<config<0, 0>, 12000, 6000>(8192, 8192, 8192);
-  benchmark<config<2, 16>, 1600, 800>(16384, 16384, 16384);
-  benchmark<config<2, 16>, 200, 100>(32768, 32768, 32768);
+  // config<TASK_MODE, GROUP_SIZE, LOAD_PIPE_DEPTH>
+  // benchmark<config<0, 0, 5>, 12000, 6000>(2048, 2048, 2048);
+  benchmark<config<0, 0, 5>, 12000, 6000>(4096, 4096, 4096);
+  // benchmark<config<0, 0, 5>, 12000, 6000>(8192, 8192, 8192);
+  // benchmark<config<2, 16, 4>, 1600, 800>(16384, 16384, 16384);
+  // benchmark<config<2, 16, 4>, 200, 100>(32768, 32768, 32768);
 }
 
 #else
@@ -961,12 +964,12 @@ __host__ void test(uint8_t* a_ptr, uint8_t* b_ptr, uint8_t* sfa_ptr, uint8_t* sf
 
 __host__
 void test_entrypoint(const at::Tensor& A, const at::Tensor& B, const at::Tensor& SFA, const at::Tensor& SFB, at::Tensor& D, float alpha, uint32_t M, uint32_t N, uint32_t K) {
-  test<config<0, 0>>(A.data_ptr<uint8_t>(),
-                     B.data_ptr<uint8_t>(),
-                     reinterpret_cast<uint8_t*>(SFA.data_ptr<at::Float8_e4m3fn>()),
-                     reinterpret_cast<uint8_t*>(SFB.data_ptr<at::Float8_e4m3fn>()),
-                     reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
-                     alpha, M, N, K, at::cuda::getCurrentCUDAStream());
+  test<config<0, 0, 5>>(A.data_ptr<uint8_t>(),
+                        B.data_ptr<uint8_t>(),
+                        reinterpret_cast<uint8_t*>(SFA.data_ptr<at::Float8_e4m3fn>()),
+                        reinterpret_cast<uint8_t*>(SFB.data_ptr<at::Float8_e4m3fn>()),
+                        reinterpret_cast<__nv_bfloat16*>(D.data_ptr<at::BFloat16>()),
+                        alpha, M, N, K, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
