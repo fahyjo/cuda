@@ -4,6 +4,10 @@
 
 ### 2x8192x4096x4096
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -104,7 +108,9 @@ Trace (84 samples):
     4223.451     1320     991.9       51    SwPowerCap   |=====================           |
 Average Runtime: 950.578 us
 Average Throughput: 1156.68 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -205,7 +211,9 @@ Trace (84 samples):
     4215.029     1395     988.9       53    SwPowerCap   |=======================         |
 Average Runtime: 951.229 us
 Average Throughput: 1155.89 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -306,7 +314,9 @@ Trace (84 samples):
     4225.273     1425     993.0       53    SwPowerCap   |=======================         |
 Average Runtime: 947.243 us
 Average Throughput: 1160.75 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -406,7 +416,9 @@ Trace (83 samples):
     4163.195     1447     995.8       58    SwPowerCap   |========================        |
 Average Runtime: 929.735 us
 Average Throughput: 1182.61 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -507,7 +519,9 @@ Trace (84 samples):
     4230.385     1447     993.3       53    SwPowerCap   |========================        |
 Average Runtime: 946.052 us
 Average Throughput: 1162.21 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -608,7 +622,9 @@ Trace (84 samples):
     4232.576     1432     994.5       57    SwPowerCap   |=======================         |
 Average Runtime: 943.768 us
 Average Throughput: 1165.02 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -708,7 +724,9 @@ Trace (83 samples):
     4168.202     1447     987.5       53    SwPowerCap   |========================        |
 Average Runtime: 935.01 us
 Average Throughput: 1175.94 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -808,7 +826,9 @@ Trace (83 samples):
     4184.176     1327     993.0       54    SwPowerCap   |======================          |
 Average Runtime: 947.079 us
 Average Throughput: 1160.95 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -909,7 +929,9 @@ Trace (84 samples):
     4198.094     1440     995.5       51    SwPowerCap   |=======================         |
 Average Runtime: 938.052 us
 Average Throughput: 1172.12 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1009,9 +1031,16 @@ Trace (83 samples):
     4170.063     1440     992.8       60    SwPowerCap   |=======================         |
 Average Runtime: 934.572 us
 Average Throughput: 1176.49 TFLOP/s
+```
+
+</details>
 
 ### 2x16384x4096x4096
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1112,7 +1141,9 @@ Trace (84 samples):
     4227.402     1402     986.4       56    SwPowerCap   |=======================         |
 Average Runtime: 3574.95 us
 Average Throughput: 1230.24 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1212,7 +1243,9 @@ Trace (83 samples):
     4187.281     1410     988.3       55    SwPowerCap   |=======================         |
 Average Runtime: 3568.62 us
 Average Throughput: 1232.42 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1312,7 +1345,9 @@ Trace (83 samples):
     4169.755     1387     994.8       57    SwPowerCap   |=======================         |
 Average Runtime: 3554.12 us
 Average Throughput: 1237.45 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1413,7 +1448,9 @@ Trace (84 samples):
     4226.362     1395     995.7       57    SwPowerCap   |=======================         |
 Average Runtime: 3580.72 us
 Average Throughput: 1228.26 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1513,7 +1550,9 @@ Trace (83 samples):
     4171.041     1387     991.6       54    SwPowerCap   |=======================         |
 Average Runtime: 3553.99 us
 Average Throughput: 1237.49 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1613,7 +1652,9 @@ Trace (83 samples):
     4170.312     1395     995.3       63    SwPowerCap   |=======================         |
 Average Runtime: 3564.26 us
 Average Throughput: 1233.93 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1714,7 +1755,9 @@ Trace (84 samples):
     4229.991     1297     988.0       51    SwPowerCap   |=====================           |
 Average Runtime: 3593.84 us
 Average Throughput: 1223.77 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1815,7 +1858,9 @@ Trace (84 samples):
     4205.398     1425     992.8       48    SwPowerCap   |=======================         |
 Average Runtime: 3565.5 us
 Average Throughput: 1233.5 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -1916,7 +1961,9 @@ Trace (84 samples):
     4218.078     1387     990.8       59    SwPowerCap   |=======================         |
 Average Runtime: 3581.26 us
 Average Throughput: 1228.07 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2016,9 +2063,16 @@ Trace (83 samples):
     4175.209     1410     992.0       54    SwPowerCap   |=======================         |
 Average Runtime: 3563.65 us
 Average Throughput: 1234.14 TFLOP/s
+```
+
+</details>
 
 ### 2x32768x4096x4096
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2114,7 +2168,9 @@ Trace (79 samples):
     3971.918     1477     986.5       53    SwPowerCap   |========================        |
 Average Runtime: 13966.5 us
 Average Throughput: 1259.6 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2208,7 +2264,9 @@ Trace (77 samples):
     3884.806     1507     989.3       57    SwPowerCap   |=========================       |
 Average Runtime: 13711.3 us
 Average Throughput: 1283.04 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2304,7 +2362,9 @@ Trace (79 samples):
     3964.106     1470     992.3       67    SwPowerCap   |========================        |
 Average Runtime: 13839.5 us
 Average Throughput: 1271.16 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2399,7 +2459,9 @@ Trace (78 samples):
     3912.852     1477     994.1       59    SwPowerCap   |========================        |
 Average Runtime: 13679.7 us
 Average Throughput: 1286.01 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2493,7 +2555,9 @@ Trace (77 samples):
     3895.805     1507     995.5       51    SwPowerCap   |=========================       |
 Average Runtime: 13714.4 us
 Average Throughput: 1282.75 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2590,7 +2654,9 @@ Trace (80 samples):
     3998.418     1477     994.4       50    SwPowerCap   |========================        |
 Average Runtime: 13992 us
 Average Throughput: 1257.3 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2686,7 +2752,9 @@ Trace (79 samples):
     3957.120     1477     990.9       57    SwPowerCap   |==========================      |
 Average Runtime: 13823.2 us
 Average Throughput: 1272.66 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2782,7 +2850,9 @@ Trace (79 samples):
     3967.149     1470     991.1       53    SwPowerCap   |========================        |
 Average Runtime: 13859.7 us
 Average Throughput: 1269.3 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2877,7 +2947,9 @@ Trace (78 samples):
     3936.566     1470     996.3       60    SwPowerCap   |========================        |
 Average Runtime: 13890.4 us
 Average Throughput: 1266.5 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -2971,9 +3043,16 @@ Trace (77 samples):
     3893.413     1500     993.6       61    SwPowerCap   |=========================       |
 Average Runtime: 13663.9 us
 Average Throughput: 1287.5 TFLOP/s
+```
+
+</details>
 
 ### 2x65536x4096x4096
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3092,7 +3171,9 @@ Trace (102 samples):
     5132.094     1485     995.1       53    SwPowerCap   |=========================       |
 Average Runtime: 54052.1 us
 Average Throughput: 1301.87 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3210,7 +3291,9 @@ Trace (101 samples):
     5097.268     1492     991.9       64    SwPowerCap   |============================    |
 Average Runtime: 53745.2 us
 Average Throughput: 1309.3 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3329,7 +3412,9 @@ Trace (102 samples):
     5142.327     1477     991.2       55    SwPowerCap   |========================        |
 Average Runtime: 53828.4 us
 Average Throughput: 1307.28 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3447,7 +3532,9 @@ Trace (101 samples):
     5105.393     1492     989.4       58    SwPowerCap   |========================        |
 Average Runtime: 53588.4 us
 Average Throughput: 1313.13 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3567,7 +3654,9 @@ Trace (103 samples):
     5183.137     1485     991.6       53    SwPowerCap   |========================        |
 Average Runtime: 54393.9 us
 Average Throughput: 1293.69 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3686,7 +3775,9 @@ Trace (102 samples):
     5173.702     1470     990.1       63    SwPowerCap   |============================    |
 Average Runtime: 54248.8 us
 Average Throughput: 1297.15 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3806,7 +3897,9 @@ Trace (103 samples):
     5169.589     1485     991.5       52    SwPowerCap   |========================        |
 Average Runtime: 54334.4 us
 Average Throughput: 1295.11 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -3924,7 +4017,9 @@ Trace (101 samples):
     5099.561     1492     991.8       53    SwPowerCap   |===========================     |
 Average Runtime: 53500 us
 Average Throughput: 1315.3 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -4044,7 +4139,9 @@ Trace (103 samples):
     5201.910     1492     992.8       50    SwPowerCap   |=============================   |
 Average Runtime: 54386.8 us
 Average Throughput: 1293.86 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 32
 Allocated device memory
 Initialized device memory
@@ -4164,11 +4261,18 @@ Trace (103 samples):
     5181.405     1470     994.4       57    SwPowerCap   |==============================  |
 Average Runtime: 54184.2 us
 Average Throughput: 1298.7 TFLOP/s
+```
+
+</details>
 
 ## Grouped-Query Attention
 
 ### 2x8192x4096x1024
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4264,7 +4368,9 @@ Trace (79 samples):
     4016.678     1507     993.5       56    SwPowerCap   |=========================       |
 Average Runtime: 898.088 us
 Average Throughput: 1224.28 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4362,7 +4468,9 @@ Trace (81 samples):
     4053.149     1485     992.4       62    SwPowerCap   |========================        |
 Average Runtime: 909.185 us
 Average Throughput: 1209.34 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4461,7 +4569,9 @@ Trace (82 samples):
     4132.609     1440     990.6       69    SwPowerCap   |=======================         |
 Average Runtime: 928.82 us
 Average Throughput: 1183.77 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4561,7 +4671,9 @@ Trace (83 samples):
     4178.824     1455     996.3       54    SwPowerCap   |========================        |
 Average Runtime: 935.09 us
 Average Throughput: 1175.83 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4660,7 +4772,9 @@ Trace (82 samples):
     4121.098     1470     989.1       57    SwPowerCap   |========================        |
 Average Runtime: 918.146 us
 Average Throughput: 1197.53 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4759,7 +4873,9 @@ Trace (82 samples):
     4132.798     1447     989.0       49    SwPowerCap   |========================        |
 Average Runtime: 929.483 us
 Average Throughput: 1182.93 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4857,7 +4973,9 @@ Trace (81 samples):
     4075.830     1477     987.5       55    SwPowerCap   |========================        |
 Average Runtime: 920.37 us
 Average Throughput: 1194.64 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -4956,7 +5074,9 @@ Trace (82 samples):
     4107.454     1470     992.7       51    SwPowerCap   |========================        |
 Average Runtime: 917.226 us
 Average Throughput: 1198.74 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5051,7 +5171,9 @@ Trace (78 samples):
     4003.739     1492     994.6       50    SwPowerCap   |========================        |
 Average Runtime: 893.884 us
 Average Throughput: 1230.04 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 8192, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5146,9 +5268,16 @@ Trace (78 samples):
     4019.047     1500     985.5       60    SwPowerCap   |========================        |
 Average Runtime: 906.351 us
 Average Throughput: 1213.12 TFLOP/s
+```
+
+</details>
 
 ### 2x16384x4096x1024
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5242,7 +5371,9 @@ Trace (77 samples):
     3877.053     1425     993.5       60    SwPowerCap   |=======================         |
 Average Runtime: 3527.09 us
 Average Throughput: 1246.93 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5335,7 +5466,9 @@ Trace (76 samples):
     3808.309     1440     990.6       53    SwPowerCap   |=======================         |
 Average Runtime: 3488.36 us
 Average Throughput: 1260.78 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5429,7 +5562,9 @@ Trace (77 samples):
     3867.265     1402     991.9       55    SwPowerCap   |=======================         |
 Average Runtime: 3539.96 us
 Average Throughput: 1242.4 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5521,7 +5656,9 @@ Trace (75 samples):
     3773.512     1455     991.2       50    SwPowerCap   |========================        |
 Average Runtime: 3461.91 us
 Average Throughput: 1270.41 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5615,7 +5752,9 @@ Trace (77 samples):
     3843.751     1305     993.9       50    SwPowerCap   |=====================           |
 Average Runtime: 3512.46 us
 Average Throughput: 1252.13 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5709,7 +5848,9 @@ Trace (77 samples):
     3868.695     1432     994.1       61    SwPowerCap   |=======================         |
 Average Runtime: 3518.6 us
 Average Throughput: 1249.94 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5801,7 +5942,9 @@ Trace (75 samples):
     3768.077     1462     982.9       56    SwPowerCap   |========================        |
 Average Runtime: 3442.04 us
 Average Throughput: 1277.74 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5894,7 +6037,9 @@ Trace (76 samples):
     3817.994     1440     986.1       47    SwPowerCap   |=======================         |
 Average Runtime: 3494.74 us
 Average Throughput: 1258.48 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -5986,7 +6131,9 @@ Trace (75 samples):
     3755.777     1447     995.7       55    SwPowerCap   |========================        |
 Average Runtime: 3409.4 us
 Average Throughput: 1289.98 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 16384, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6080,9 +6227,16 @@ Trace (77 samples):
     3873.833     1432     993.7       64    SwPowerCap   |=======================         |
 Average Runtime: 3513.59 us
 Average Throughput: 1251.73 TFLOP/s
+```
+
+</details>
 
 ### 2x32768x4096x1024
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6177,7 +6331,9 @@ Trace (78 samples):
     3906.881     1500     992.1       51    SwPowerCap   |========================        |
 Average Runtime: 13622.7 us
 Average Throughput: 1291.38 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6270,7 +6426,9 @@ Trace (76 samples):
     3828.038     1515     992.2       56    SwPowerCap   |=========================       |
 Average Runtime: 13460.4 us
 Average Throughput: 1306.96 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6364,7 +6522,9 @@ Trace (77 samples):
     3862.455     1515     992.8       51    SwPowerCap   |=========================       |
 Average Runtime: 13625.9 us
 Average Throughput: 1291.08 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6458,7 +6618,9 @@ Trace (77 samples):
     3871.490     1507     990.7       61    SwPowerCap   |=========================       |
 Average Runtime: 13655.6 us
 Average Throughput: 1288.28 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6552,7 +6714,9 @@ Trace (77 samples):
     3866.391     1500     995.5       53    SwPowerCap   |=========================       |
 Average Runtime: 13663.4 us
 Average Throughput: 1287.54 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6645,7 +6809,9 @@ Trace (76 samples):
     3831.410     1507     994.5       49    SwPowerCap   |=========================       |
 Average Runtime: 13509.4 us
 Average Throughput: 1302.21 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6739,7 +6905,9 @@ Trace (77 samples):
     3939.169     1477     993.2       57    SwPowerCap   |========================        |
 Average Runtime: 13861.9 us
 Average Throughput: 1269.11 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6834,7 +7002,9 @@ Trace (78 samples):
     3916.675     1515     990.7       51    SwPowerCap   |=========================       |
 Average Runtime: 13675.5 us
 Average Throughput: 1286.4 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -6928,7 +7098,9 @@ Trace (77 samples):
     3855.078     1522     995.9       52    SwPowerCap   |=========================       |
 Average Runtime: 13488.3 us
 Average Throughput: 1304.26 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 32768, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7022,9 +7194,16 @@ Trace (77 samples):
     3856.794     1507     987.7       68    SwPowerCap   |=========================       |
 Average Runtime: 13615.5 us
 Average Throughput: 1292.07 TFLOP/s
+```
+
+</details>
 
 ### 2x65536x4096x1024
 
+<details>
+<summary>10 runs</summary>
+
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7143,7 +7322,9 @@ Trace (102 samples):
     5138.696     1500     992.8       50    SwPowerCap   |=========================       |
 Average Runtime: 53693.7 us
 Average Throughput: 1310.56 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7262,7 +7443,9 @@ Trace (102 samples):
     5155.606     1470     994.0       54    SwPowerCap   |============================    |
 Average Runtime: 53998.4 us
 Average Throughput: 1303.16 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7381,7 +7564,9 @@ Trace (102 samples):
     5135.244     1477     991.3       55    SwPowerCap   |=============================== |
 Average Runtime: 53758.5 us
 Average Throughput: 1308.98 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7501,7 +7686,9 @@ Trace (103 samples):
     5172.172     1447     992.3       54    SwPowerCap   |=========================       |
 Average Runtime: 54508.3 us
 Average Throughput: 1290.97 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7618,7 +7805,9 @@ Trace (100 samples):
     5034.639     1515     992.0       51    SwPowerCap   |=========================       |
 Average Runtime: 53024.8 us
 Average Throughput: 1327.09 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7737,7 +7926,9 @@ Trace (102 samples):
     5180.428     1485     992.8       55    SwPowerCap   |==========================      |
 Average Runtime: 54245.8 us
 Average Throughput: 1297.22 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7856,7 +8047,9 @@ Trace (102 samples):
     5131.174     1492     991.4       61    SwPowerCap   |========================        |
 Average Runtime: 53655.7 us
 Average Throughput: 1311.49 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -7974,7 +8167,9 @@ Trace (101 samples):
     5101.724     1485     992.6       59    SwPowerCap   |=============================   |
 Average Runtime: 53665.6 us
 Average Throughput: 1311.24 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -8093,7 +8288,9 @@ Trace (102 samples):
     5127.276     1485     995.3       60    SwPowerCap   |=============================== |
 Average Runtime: 53887.5 us
 Average Throughput: 1305.85 TFLOP/s
+```
 
+```
 Batch Size: 2, Sequence Length: 65536, Model Dimension: 4096, Head Dimension: 128, Q Heads: 32, KV Heads: 8
 Allocated device memory
 Initialized device memory
@@ -8210,3 +8407,6 @@ Trace (100 samples):
     5037.339     1500     993.8       58    SwPowerCap   |============================    |
 Average Runtime: 53156.6 us
 Average Throughput: 1323.8 TFLOP/s
+```
+
+</details>
