@@ -12,11 +12,11 @@ This repo contains a collection of CUDA/PTX kernels, benchmarks, and write-ups.
 
 ## GEMM
 ### BF16
-![benchmark](kernels/b200/GEMM/bf16/docs/BENCH.png)
+![benchmark](kernels/b200/gemm/bf16/docs/BENCH.png)
 [Report](kernels/b200/GEMM/bf16/REPORT.md)
 ### NVFP4
-![benchmark](kernels/b200/GEMM/NVFP4/docs/BENCH.png)
-[Report](kernels/b200/GEMM/NVFP4/REPORT.md)
+![benchmark](kernels/b200/gemm/nvfp4/docs/BENCH.png)
+[Report](kernels/b200/gemm/nvfp4/REPORT.md)
 
 ## Fused
 
