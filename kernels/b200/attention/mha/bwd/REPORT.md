@@ -47,7 +47,7 @@ Due to the causal mask, all clusters' first inner loop iteration is directly on 
 
 This kernel also supports GQA. Therefore, per $dK$ / $dV$ head, there are `GROUP_SIZE` cluster tasks at every $T$ index. We order them in ascending q-head index.
 
-We never want a cluster to stall on either a $dQ$ or a $dK$ / $dV$ reduction. In order to avoid stalls on the $dK$ / $dV$ reduction, we make task traversal head-major. Per head, in order to avoid stalls on the $dQ$ reduction, we assign tasks in descending $T$ index. Therefore, task assignment order matches reduction order.
+We never want a cluster to stall on either a $dQ$ or a $dK$ / $dV$ reduction. In order to avoid stalls on the $dK$ / $dV$ reduction, we make task traversal head-major. Per head, in order to avoid stalls on the $dQ$ reduction, we assign tasks in descending $T$ index. Therefore, task order matches reduction order.
 
 #### Backward Pass Pipeline
 Next, let's look within a task. This is an MHA backward kernel and there are many things to compute. The following diagram from the FA4 paper does not exactly match the order in which we compute each of the different pieces, but it nicely shows all of them as well as their dependencies:
@@ -66,13 +66,13 @@ $P^{T}$ unlocks both $dV = P^{T} @ dO$ and $dS^{T} = P^{T} \odot (dP^{T} - \delt
 
 Finally, $dS^{T}$ unlocks both $dQ = dS @ K$ and $dK = dS^{T} @ Q$. $dK$ is a matmul with the same shape as $S^{T}$, $dP^{T}$, and $dV$, and therefore also takes $512 \text{ cycles}$ to compute.
 
-$dQ$, however, does not have the same shape as the other matmuls. You may have noticed that $dK$ requires $dS^{T}$ but $dQ$ requires $dS$. After we compute $dS^{T} = P^{T} \odot (dP^{T} - \delta)$, between both CTAs, the cluster has a $256 * 128$ $dS^{T}$ tile. This corresponds to a $128 * 256$ $dS$ tile that is also the A operand in the $dQ = dS @ K$ matmul.
+$dQ$, however, does not have the same shape as the other matmuls. You may have noticed that $dK$ requires $dS^{T}$ but $dQ$ requires $dS$. After we compute $dS^{T} = P^{T} \odot (dP^{T} - \delta)$, between both CTAs, each cluster has a $256 * 128$ $dS^{T}$ tile. This corresponds to a $128 * 256$ $dS$ tile that is also the A operand in the $dQ = dS @ K$ matmul.
 
 In 2-CTA MMA, the A operand is split between the CTAs along the M dimension. Therefore, per CTA, each $dS$ operand is $64 * 256$. We are only utilizing half of the maximum $M$ dimension supported by Blackwell tensor cores, and we therefore get only half the tensor core throughput. Accordingly, the $dQ$ matmul takes $2 * 64 * 128 * 256 = 4194304 \text{ FLOPS} \div 4096 \text{ FLOPS/cycle} = 1024 \text { cycles}$ to compute.
 
 Next, let's order these compute pipes and fashion them into a backward pass pipeline. Study the following diagram:
 
-
+![PIPELINE](docs/PIPELINE.png)
 
 $dQ$ and $dK$ have the deepest dependency chain, and we will largely organize our pipeline around that. In order to compute both $dQ$ and $dK$, we need $dS/dS^{T}$. In order to compute $dS/dS^{T}$, we need $P^{T}$. In order to compute $P^{T}$ we need $S^{T}$.
 
@@ -80,16 +80,16 @@ Luckily, $S^{T}$ is a function only of the input and is the first thing we compu
 
 Once we compute $P^{T}$, we immediately start to compute the next link in the dependency chain: $dS^{T}$. Like $P^{T}$, $dS^{T}$ does not utilize the tensor cores. However, as stated above, $P^{T}$ also unlocks the $dV$ matmul, which we schedule at the same time as $dS^{T}$.
 
-This is where the prologue ends. The purpose of the prologue is to walk the dependency chain down to $dS^{T}_{0}$ in order to unlock $dQ_{0}$ and $dK_{0}$ for main loop iteration $j = 1$. We maintain this invariant for the rest of the main loop iterations. Each main loop iteration $j$ walks the dependency chain from $S^{T}_{j}$ to $P^{T}_{j}$ to $dS^{T}_{j}$ to unlock $dQ_{j}$ and $dK_{j}$ for iteration $j+1$, computes $dQ_{j-1}$ and $dK_{j-1}$, and slots $dP^{T}_{j}$ and $dV_{j}$ into the empty spaces. The epilogue then computes the final $dQ_{j}$ and $dK_{j}$ tiles.
+This is where the prologue ends. The purpose of the prologue is to walk the dependency chain down to $dS^{T}_{0}$ in order to unlock $dQ_{0}$ and $dK_{0}$. We compute both of these in inner loop iteration $j = 1$. We maintain this invariant for the rest of the inner loop iterations. Each inner loop iteration $j$ walks the dependency chain from $S^{T}_{j}$ to $P^{T}_{j}$ to $dS^{T}_{j}$ to unlock $dQ_{j}$ and $dK_{j}$, computes $dQ_{j-1}$ and $dK_{j-1}$, and slots $dP^{T}_{j}$ and $dV_{j}$ into the empty spaces. The epilogue then computes the final $dQ_{j}$ and $dK_{j}$ tiles.
 
 #### TMEM Allocation
 The exact ordering of the compute pipes in each main loop iteration is guided by tmem allocation. We have many tiles to compute, and only $512$ columns of tmem per SM! Study the following diagram:
 
 ![TMEM](docs/TMEM.png)
 
-$dK$ and $dV$ are the only tiles that live across main loop iterations. Each iteration of the main loop computes a partial $dK$ / $dV$ tile, and therefore they each need their own tmem buffer. $dV$ gets buffer B, and $dK$ gets buffer D.
+$dK$ and $dV$ are the only tiles that live across inner loop iterations. Each iteration of the inner loop computes a partial $dK$ / $dV$ tile, and therefore they each need their own tmem buffer. $dV$ gets buffer B, and $dK$ gets buffer D.
 
-The rest of the tiles are produced and consumed each main loop iteration, so their placement is more flexible. $S^{T}$ is the first tile we compute each main loop iteration. It goes in buffer A. The softmax pipe then converts $S^{T}$ into $P^{T}$. $P^{T}$ is the A operand in the $dV$ matmul, and the A operand can be sourced from tmem. We convert $S^{T}$ into $P^{T}$ in-place in buffer A. Crucically, $S^{T}$ is a $128 * 128$ fp32 matmul output, and it takes up all $128$ columns of buffer A. $P^{T}$ is the bf16 input to the $dV$ matmul, so it only takes up $64$ columns of tensor memory.
+The rest of the tiles are produced and consumed each inner loop iteration, so their placement is more flexible. $S^{T}$ is the first tile we compute each inner loop iteration. It goes in buffer A. The softmax pipe then converts $S^{T}$ into $P^{T}$. $P^{T}$ is the A operand in the $dV$ matmul, and the A operand can be sourced from tmem. We convert $S^{T}$ into $P^{T}$ in-place in buffer A. Crucically, $S^{T}$ is a $128 * 128$ fp32 matmul output, and it takes up all $128$ columns of buffer A. $P^{T}$ is the bf16 input to the $dV$ matmul, so it only takes up $64$ columns of tmem.
 
 Next, let's look at $dP^{T}$. Like $S^{T}$, $dP^{T}$ is a $128 * 128$ fp32 matmul output, and it is converted via elementwise operations to $dS^{T}$, which, like $P^{T}$ is the A operand for another matmul ($dK$). We establish the same arrangment for $dP^{T}$ and $dS^{T}$ as we do for $S^{T}$ and $P^{T}$: $dP^{T}$ sits in buffer C, and is converted in-place to $dS^{T}$.
 
@@ -102,17 +102,36 @@ An important detail I omitted is the $dQ$ tile layout. Because the $dQ$ tile is 
 In regards to the order in which we compute each tile, the dependency chain takes precedence, and we fit in the rest of the tiles around it. $S^{T}$ first, then $P^{T}$, then $dS^{T}$. $dV_{j}$ consumes $P^{T}_{j}$, compute it last. $dK_{j}$ consumes $dS^{T}_{j-1}$, compute it second, immediately after $S^{T}$. $dQ_{j}$ consumes $dS_{j-1}$, but it can only be computed once $S^{T}_{j}$ has been drained, compute it second to last, immediately before $dV_{j}$. Last is $dP^{T}_{j}$. It is a function only of the inputs, but it shares tmem buffer C with $dS^{T}_{j-1}$, which was consumed by $dK_{j-1}$, compute it in the middle slot.
 
 #### SMEM Allocation
+Due to the sheer number of operands required by our pipeline, we just about have enough space for everything, and there are not many decisions to be made here. Study the following diagram:
+
 ![SMEM](docs/SMEM-BAD.png)
+
+$S^{T}=K @ Q^{T}$, with $K \in 128 * 128$ and $Q^{T} \in 128 * 128$. We split the $K$ tile into two $128 * 64 * 2 = 16 \text{ KiB}$ blocks. They occupy the first two slots of the K load pipe. In 2-SM MMA, each CTA loads half of each B tile, splt along the N dimension. We further split the $Q^{T}$ tile into two $64 * 64 * 2 = 8 \text{ KiB}$ blocks. They occupy the first two slots of the Q load pipe.
+
+$dP^{T} = V @ dO^{T}$, with $V \in 128 * 128$ and $dO^{T} \in 128 * 128$. We split the $V$ tile into two $128 * 64 * 2 = 16 \text{ KiB}$ blocks. They occupy the only two slots of the V load pipe. Like $Q^{T}$, we split $dO^{T}$ into two $64 * 64 * 2 = 8 \text{ KiB}$ blocks. They occupy the first two slots of the dO load pipe.
+
+$dV = P^{T} @ dO$, with $P^{T} \in 128 * 128$ and $dO \in 128 * 128$. $P^{T}$ is in tmem, that's handled. Split between the CTAs, each $dO$ tile is $128 * 64 * 2 = 16 \text{ KiB}$, and occupies the last slot of the dO load pipe.
+
+$dK = dS^{T} @ Q$, with $dS^{T} \in 64 * 256$ and $Q \in 256 * 128$. We split $dS^{T}$ into two $128 * 64 * 2 = 16 \text{ KiB}$ blocks. They occupy the second two slots of the K load pipe. Split between the CTAs, each $Q$ tile is $128 * 64 * 2 = 16 \text{ KiB}$, and occupies the last slot of the Q load pipe.
+
+Altogether, the Load Pipe takes up $192 \text{ KiB}$. One each inner loop iteration, we have to store fp32 $dQ \in 64 * 128$ = $64 * 128 * 4 = 32 \text{ KiB}$. It is preferable to stage and store the entire $dQ$ tile at once rather than in stages. Therefore, we allocate a $32 \text{ KiB}$ Store Pipe.
+
+This takes us to $192 \text{ KiB} + 32 \text{ KiB}$ = $224 \text{ KiB}$. $3 \text{ KiB}$ remaning.
+
+Per inner loop iteration, we also need $128$ $\text{LSE}$ values to compute $P^{T}$ and $128$ $\delta$ values to compute $dS^{T}$. They each take up $1 \text{ KiB}$, leaving about $1 \text{ KiB}$ for mbarriers.
+
+All $227 \text{ KiB}$ are claimed!
+
 #### Kernel Structure
-Now that we have defined our algorithm, lets design the kernel that actually computes it. We will have four warpgroups.
+Now that we have defined our algorithm, lets design the kernel that actually computes it. We have four warpgroups.
 
-Wg 0 is the producer wg. Warp 0 is a load warp. It issues tmas for $S^{T}$, $dP^{T}$, and $dQ$. Warp 1 is also a load warp. It issues tmas for $dV$ and $dK$. Warp 2 is the compute warp. It issues mmas for every matmul. Warp 3 does nothing (at least for now).
+Warpgroup 0 is the producer wg. Warp 0 is a load warp. It issues tmas for $S^{T}$, $dP^{T}$, and $dQ$. Warp 1 is also a load warp. It issues tmas for $dV$ and $dK$. CTA 0 warp 2 is the compute warp. It issues mmas for every matmul. Warp 3 does nothing (at least for now).
 
-Wg 1 and wg 2 are the softmax wgs. They each load a half of $S^{T}$ and compute a half of $P^{T} = \text{exp}(S^{T}-\text{LSE})$.
+Warpgroups 1 and 2 are the softmax/elementwise warpgroups. They each compute a half of $P^{T} = \text{exp}(S^{T}-\text{LSE})$. They also each compute a half of $dS^{T} = P^{T} \odot (dP^{T} - \delta)$. 
 
-Wg 3 is the reduction wg. Each main loop iteration computes a $dQ$ partial accumulate tile that must be summed across cluster tasks. Wg 3 is responsible for acquiring the $dQ$ lock, issuing the tma reduction, and releasing the $dQ$ lock. Each cluster task computes a $dK$ and $dV$ partial accumulate tile that must be summed across cluster tasks. Wg 3 is responsible for acquiring the $dK$ / $dV$ lock, issuing the tma reduction, and releasing the $dK$ / $dV$ lock. 
+Warpgroup 3 is the reduction warpgroup. Each inner loop iteration computes a $dQ$ partial accumulate tile that must be summed across cluster tasks. Warpgroup 3 is responsible for acquiring the $dQ$ lock, issuing the tma reduction, and releasing the $dQ$ lock. Each cluster task computes a $dK$ and $dV$ partial accumulate tile that must be summed across cluster tasks. Warpgroup 3 is responsible for acquiring the $dK$ / $dV$ lock, issuing the tma reduction, and releasing the $dK$ / $dV$ lock. 
 
-Let's write the kernel and get a working baseline.
+Now that all the bookeeping is done, let's write the kernel and get a baseline!
 
 ### Optimizations
 
