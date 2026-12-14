@@ -125,7 +125,7 @@ All $227 \text{ KiB}$ are claimed!
 #### Kernel Structure
 Now that we have defined our algorithm, lets design the kernel that actually computes it. We have four warpgroups.
 
-Warpgroup 0 is the producer wg. Warp 0 is a load warp. It issues tmas for $S^{T}$, $dP^{T}$, and $dQ$. Warp 1 is also a load warp. It issues tmas for $dV$ and $dK$. CTA 0 warp 2 is the compute warp. It issues mmas for every matmul. Warp 3 does nothing (at least for now).
+Warpgroup 0 is the producer wg. Warp 0 is a load warp. It issues tmas for $S^{T}$, $dP^{T}$, and $dQ$. Warp 1 is also a load warp. It issues tmas for $dV$ and $dK$. CTA 0 warp 2 is the compute warp. It issues mmas for every matmul. Warp 3 is the reduction warp. Once the $dQ$ / $dK$ / $dV$ tiles are computed and staged in smem, the reduction warp issues the smem -> gmem tma reductions.
 
 Warpgroups 1 and 2 are the softmax/elementwise warpgroups. They each compute a half of $P^{T} = \text{exp}(S^{T}-\text{LSE})$. They also each compute a half of $dS^{T} = P^{T} \odot (dP^{T} - \delta)$. 
 
@@ -198,7 +198,7 @@ MEMBAR.ALL.GPU
 FENCE.VIEW.ASYNC.S
 ```
 
-SASS is not officially documneted, but we can reason about the behavior of the individual instructions from the state behavior of the source PTX instruction.
+SASS is not officially documented, but we can reason about the behavior of the individual instructions from the state behavior of the source PTX instruction.
 
 `MEMBAR.ALL.CTA` blocks until all prior memory operations have reached the `.cta` scope reconvergence point (probably the L1 cache). `MEMBAR.ALL.GPU` blocks until all prior memory operations have reached the `.gpu` scope reconvergence point (probably the L2 cache).
 
@@ -253,38 +253,222 @@ However, when CTA 0 issues the `cp.async.bulk` to copy its' $dS$ block to CTA 1,
 
 So, we have two problems. First, we still need the `fence.release.cluster` for the $\text{LSE}$ and $\delta$ releases. Second, CTA 1 needs to wait on the completion of CTA 0's `cp.async.bulk`, and then communicate back to CTA 0 that it has completed via another `.cluster` scoped release.
 
-We can't have the softmax warpgroups issue these instructions, as that would crater our already shameful throughput. So, who then? Adding another warpgroup would mess with the already limited register allocation, and every other warp has a role. Except one. Becuase we are utilizing 2-SM MMA, only CTA 0 has a compute warp that issues mmas. CTA 1's warpgroup 0 warp 2 is dormant and does nothing.
+We will have two solutions for two problems. First, to get rid of the `fence.release.cluster` for the $\text{LSE}$ and $\delta$ releases, we will simply stop mulitcasting $\text{LSE}$ and $\delta$. As noted earlier, multicasting $\text{LSE}$ and $\delta$ acheives meager savings but incurs a hefy `.cluster` scope synchronization penalty. Compared to the gmem traffic we move per inner loop iteration, $\text{LSE}$ and $\delta$ and rather insignificant. CTA 0 and CTA 1 now load their own $\text{LSE}$ and $\delta$, and the release are now `.cta` scope. One problem down, one to go!
+
+Now, all that's left to do is divise some scheme by which CTA 1 can communicate to CTA 0 that it has received the $dS$ block. But who do we have take on this role? We can't assign this to the softmax warpgroups, as doing so would crater our already shameful throughput. So, who then? Adding another warpgroup would mess with the already limited register allocation, and every other warp has a role. Except one. Because we are utilizing 2-SM MMA, only CTA 0 has a compute warp that issues mmas. CTA 1's warpgroup 0 warp 2 is dormant and does nothing.
 
 So, the plan is clear: we will liberate the softmax warpgroups by having the previously dormant CTA 1 warpgroup 0 warp 2 eat the `.cluster` scope synchronization penalty!
 
-CTA 1 warpgroup 0 warp 2 will be known as the relay warp from hereon out. Rather than issuing a `fence.release.cluster` and two `mbarrier.arrive.relaxed` for the $\text{LSE}$ and $\delta$ release sequences, the CTA 1 softmax warpgroups issue a `fence.release.cta` and one `mbarrier.arrive.relaxed` on the local relay mbarrier. Additionally, when CTA 0 issues the `cp.async.bulk`, it sends the mbarrier arrive signal to the relay mbarrier.
+CTA 1 warpgroup 0 warp 2 will be known as the relay warp from hereon out. When CTA 0 issues the `cp.async.bulk`, it sends the mbarrier arrive signal to the relay mbarrier.
 
-The relay warp waits on the relay mbarrier, and then propagates the $\text{LSE}$, $\delta$, and `cp.async.bulk` completion signal to CTA 0 via a `fence.release.cluster` and three `mbarrier.arrive.relaxed` instructions.
+The relay warp waits on the relay mbarrier, and then communicates to CTA 0 that it has received the $dS$ block via an `mbarrier.arrive.release.cluster`.
 
-Voila! No more `.release` scope synchronization in the softmax warpgroups! We replaced `st.shared::cluster` with `st.shared::cta` + `cp.async.bulk`, which allowed us to drop the `fence.proxy.async.shared::cluster`. We replaced the  $\text{LSE}$ and $\delta$ `fence.release.cluster` + `mbarrier.arrive.relaxed` with a `fence.release.cta` + `mbarrier.arrive.relaxed` and an `mbarrier.try_wait.acquire` + `fence.release.cluster` + `mbarrier.arrive.relaxed` in the relay warp.
+Voila! No more `.release` scope synchronization in the softmax warpgroups! We replaced `st.shared::cluster` with `st.shared::cta` + `cp.async.bulk`, which allowed us to drop the `fence.proxy.async.shared::cluster`. We replaced the  $\text{LSE}$ and $\delta$ `fence.release.cluster` + `mbarrier.arrive.relaxed` with `fence.release.cta` + `mbarrier.arrive.relaxed`. We added a relay warp to eat the remaining `.cluster` scope synchronization.
 
 As a result, there are no more expensive `MEMBAR.ALL.GPU` instructions in the softmax warpgroup. Only comparatively inexpensive `MEMBAR.ALL.CTA` instructions.
 
 Time to profile and benchmark!
 
-Profiling the new build shows that the softmax warpgroups, which previously sat at the bottom of each inner loop iteration for ~$3000 - 3500 \text{ cycles}$, now sit at the bottom of each inner loop iteration for $400 - 500 \text{ cycles}$!
+Profiling the new build shows that the softmax warpgroups, which previously sat at the bottom of each inner loop iteration for ~$3000 - 3500 \text{ cycles}$, now sit at the bottom of each inner loop iteration for $300 - 400 \text{ cycles}$!
 
-The compute warp, which previously watied on the `s_drain` mbarrier for $5000 \text{ cycles}$ per inner loop iteration, now waits on the `s_drain` mbarrier for ~$1700 \text{ cycles}$.
+The compute warp, which previously watied on the `s_drain` mbarrier for $5000 \text{ cycles}$ per inner loop iteration, now waits on the `s_drain` mbarrier for ~$56 \text{ cycles}$.
 
-Each main loop iteration, which previously took $13000 \text{ cycles}$, now takes $9000 \text{ cycles}$.
+Each main loop iteration, which previously took $13000 \text{ cycles}$, now takes $7000 \text{ cycles}$.
 
-Last but not least, throughput has risen from $450 \text{ TFLOP/s}$ to $670 \text{ TFLOP/s}$. A nice improvement, but we are still well short of cuDNN's $877 \text{ TFLOP/s}$.
+Last but not least, throughput has risen from $450 \text{ TFLOP/s}$ to $790 \text{ TFLOP/s}$. A nice improvement, but we are still short of cuDNN's $877 \text{ TFLOP/s}$.
 
-Notably, although the `s_drain` mbarrier wait fell from $5000 \text{ cycles}$ to ~$1700 \text{ cycles}$, it did not drop all the way. Additionally, the `dQ_drain` wait remains at ~$3400 \text{ cycles}$.
+Notably, although the `s_drain` mbarrier wait fell from $5000 \text{ cycles}$ to ~$56 \text{ cycles}$, the `dQ_drain` mbarrier wait is still at ~$2700 \text{ cycles}$.
 
-These two are related, and lead us to our next optimization!
+This observation leads us to our next optimization!
 
 ### Optimization 2: Free the Reduction Warpgroup
+Let's press on the `dQ_drain` wait and see what comes up. Each inner loop iteration computes a $dQ$ partial accumulate that must be reduced across cluster tasks. For this vital function, we have a dedicated warpgroup: the reduction warpgroup.
 
-sdrain did not fall all the way
-softmax wg not stuck at bottom (only 400 to issueeverying)
-softmax wg stuck at waiting for s
-compute warp not issuing s because waiting on dq drain
-reduction wg supsoed ot arrive on dq drain
-reduction wg waiting on store emptysicne we halved it
-reduction warp not releasing store empty because waitin on ticket spin
+Once per iteration, the reduction warpgroup drains $dQ$, arrives on the `dQ_drain` mbarrier, and stages $dQ$ in the store pipe. The reduction warp then acquires the $dQ$ lock and issues the gmem -> smem tma reduction.
+
+So what is causing the hold up? Why is the reduction warpgroup so late to draining $dQ$?
+
+Initially, we had a $32 \text{ KiB}$ store pipe for a $32 \text{ KiB}$ $dQ$ tile. This allowed the reduction warpgroup to drain and stage all of $dQ$ without having to wait for the reduction warp to acquire the $dQ$ lock or issue any tmas. It was completely decoupled from the reduction warp.
+
+However, optimization 1 required us to sacrifice half of the store pipe. Now, we have a $16 \text{ KiB}$ store pipe for a $32 \text{ KiB}$ $dQ$ tile. Accordingly, the reduction warpgroup drains half of the $dQ$ tile, stages it, and arrives on `stage_full` mbarrier. The reduction warp waits on `stage_full` mbarrier, acquires the $dQ$ lock, issues the first tma, and then arrives on `stage_empty` mbarrier. The reduction warpgroup drains the second half of $dQ$, waits on `stage_empty` mbarrier, stages it, and then moves on to the next inner loop iteration.
+
+The reduction warp $dQ$ lock acquire and tmas are now on the reduction warpgroup's path. This is preventing the reduction warpgroup from being ready to drain $dQ$ from the next inner loop iteration. As a result, the compute warp waits on the `dQ_drain` mbarrier for ~$2700 \text{ cycles}$ each inner loop iteration.
+
+Like the softmax warpgroups, we must free the reduction warpgroup. Per inner loop iteration, we want the reduction warpgroup to drain $dQ$, arrive on `dQ_drain`, stage $dQ$, and move on as soon as possible.
+
+We make two small changes that are directionally correct but do not move the needle much.
+
+First, rather than draining half of $dQ$, staging it, and then draining the other half of $dQ$ before arriving on `dQ_drain`, we'll have the reduction warpgroup drain all of $dQ$ upfront, and arrive on `dQ_drain` before doing anything else.
+
+This takes each inner loop's `dQ_drain` arrival off of the reduction warp ticket acquire and tma issue path. However, this does not actually allow the reduction warpgroup to move on to the next inner loop iteration any faster. It still must stage the first half of $dQ$ and then wait for the reduction warp to acquire the $dQ$ lock and issue the first tma before it can stage the second half of $dQ and move on to the next inner loop iteration.
+
+Currently, the reduction warp acquires the $dQ$ lock when the reduction warpgroup stages the first half of $dQ$. This places the acquire latency firmly within the reduction warpgroups' per inner loop iteration timeline. To address this, we will have the reduction warp acquire the $dQ$ lock as soon as the $dQ$ tile is computed, rather than waiting for the reduction warpgroup to drain and stage half of $dQ$ first.
+
+Despite both of these changes being directionally correct, the improvement is minimal.
+
+The compute warp still waits on `dQ_drain` for about $2400 \text{ cycles}$ rather than $2700 \text{ cycles}$ (attribute this to the earlier `dQ_drain` arrive.). Each main loop iteration still takes about $7000 \text{ cycles}$, and the throughput is still around $790 \text{ TFLOP/s}$.
+
+So why did neither of these changes produce large gains? Well, profiling shows that it takes a whopping $2500 \text{ cycles}$ for the reduction warp to acquire the $dQ$ lock. Despite having the reduction warp start polling for the $dQ$ lock as soon as $dQ$ is computed rather than when the reduction warpgroup drains and stages half of $dQ$, because it does not take long for the reduction warpgroup to drain and stage half of $dQ$, and because of the huge number of cycles it takes to acquire the $dQ$ lock, the lock acquire still sits mostly in the reduction warpgroups timeline, and delays it from moving on to the next inner loop iteration.
+
+So why does it take so long to acquire the $dQ$ lock? Well, two factors contribute to the overall cost: the fixed cost of polling global memory once, and the repeated cost of polling global memory every time we fail to acquire the lock. We will address both.
+
+Assuming the lock is in the l2 cache, the fixed cost of reading the lock's value once (plus the accompanying `.gpu` scope synchronization) should be no greater than ~$800 \text{ cycles}$.
+
+Therefore, if it takes $2500 \text{ cycles}$ to acquire the lock, we must be failing to acquire the lock several times before succeeding. This means that when we compute a $dQ$ partial accumulate, the other cluster tasks that compute the same $dQ$ partial accumulate but are ordered before our task have not yet computed $dQ$, issued the reduction, and released the lock.
+
+Despite task order matching reduction order, certain tasks are completing before their predecessor tasks complete. In order to test this, we disabled the $dQ$ ticket spin and benchmarked. This build clocked ~$950 \text{ TFLOP/s}$ and the `dQ_drain` wait fell to ~$110 \text{ cycles}$.
+
+Disabling the $dQ$ ticket spin of course eliminates the $dQ$ reduction ordering and makes the kernel non-deterministic. In order to fix this properly, we switched from static task assignment to dynamic task assignment. Despite task order matching reduction order, because this is a causal kernel, the tasks are all of variable length. Therefore, even though a given task always has a greater task index then its predecessors, if the cluster statically assigned to the given task is also assigned a sequence of shorter tasks before this one, then it can get to this task before the cluster statically assigned to the predecessor task gets to and completes the predecessor task.
+
+In order to defeat variable task length, we turn away from static task assignment to dynamic task assignment. Now, when a cluster finishes one task, it will claim the next task from a global work queue. This ensures that the predecessors of a given task are always assigned and started before the given task.
+
+Time to benchmark and profile. With dynamic work allocation, it takes $700 \text{ cycles}$ to acquire the $dQ$ lock (down from $2500$). The compute warp waits on `dQ_drain` for $300 \text{ cycles}$ (down from $2700$). Each inner loop iteration takes $4500 \text{ cycles}$ (down from $7000$). Throughput is up to $948 \text{ TFLOP/s}$!
+
+We are officially beating cuDNN! However, there are many more threads to pull. As stated earlier, we need to addres the fixed cost latency of the $dQ$ lock acquire. We will get to that later. In the meantime, we turn our attention from optimizing the inner loop to optimizing the transition between cluster tasks in the outer loop.
+
+### Optimization 3: The Store Pipe Bottleneck
+While each iteration of the inner loop produces a partial $dQ$ tile that must be reduced, the final iteration of the inner loop additionally produces a $dK$ and $dV$ tile that must be reduced.
+
+The final $dQ$, $dK$, and $dV$ tiles must all pass through the $16 \text{ KiB}$ store pipe one after the other. $dQ$, $dK$, and $dV$ are $32 \text{ KiB}$ each.
+
+This appears to be a long serial chain, and long serial chains of of course the enemy of throughput. This is likely to be a problem.
+
+Let's see if the profile agrees. Before issuing the first $dK$ and $dV$ matmuls for a given task, the compute warp will wait on `dK_drain` and `dV_drain` to ensure that the reduction warpgroup has drained the final $dK$ and $dV tile from tmem. The profile shows that the compute warp spends $3111 \text{ cycles}$ waiting on `dV_drain`, and $340 \text{ cycles}$ waiting on `dK_drain`.
+
+The compute warp waits on `dV_drain` first, so it bares the brunt of the delay from the long serial reduction chain.
+
+If the bottleneck is the small store pipe, then we must find other smem to use to stage $dQ$, $dK$, and $dV$ for reduction.
+
+Once the final $dQ$ tile has been computed, the $dQ$ section of the K load pipe has been consumed and is not needed until the first $dQ$ matmul of the next task. The first $dQ$ matmul of each task occurs during inner loop iteration 1 (not during the prologue). Our pipeline places that $2560 \text{ cycles}$ after task start.
+
+$dQ$ is exactly $32 \text{ KiB}$, and the $dQ$ section of the K load pipe is also exactly $32 \text{ KiB}$. A perfect match! We will stage the final $dQ$ in the K load pipe, and stage the final $dV$ and $dK$ in the original store pipe.
+
+Our smem allocation now looks like this:
+
+![SMEM](docs/SMEM.png)
+
+
+How much does this help? Not that much. Throughput and most other metrics stay about the same. The compute warp now waits on `dV_drain` for $2800 \text{ cycles}$ rather than $3111 \text{ cycles}$, so we've alleviated the pressure on the store pipe slightly, but not significantly. Clearly we have not addressed the main bottleneck.
+
+For our next trick we apply a familiar tactic from optimization 2. We want the `dV_drain` and `dK_drain` waits to decrease, so we must deliver the arrive operation sooner.
+
+Currently, the reduction waprgroup drains half of $dV$, stages it, then drains the second half of $dV$ and stages that. This unecessarily delays the `dV_drain` arrive. Rather, we will have the reduction warpgroup drain all of $dV$ upfront, and arrive on `dV_drain` immediately. We apply this same fix to $dK$ as well.
+
+$dV \in 128 * 128$ fp32. Therefore, after packing to bf16, each thread must be able to hold 64 packed bf16x2 values. We increase register allocation for the reduction warpgroup to $104$ via `setmaxnreg.dec.sync.aligned.u32 104`.
+
+Has this solved all of our problems? Mostly no. The `dV_drain` wait is now down to $50 \text{ cycles}$. However, after the reduction warpgroup drains $dV$ and arrives on `dV_drain`, it is still stuck in the long serial reduction chain. Accordingly, most of that delays just shifts to `dV_drain`, which is now $1200 \text{ cycles}$.
+
+We must dig deeper and determine what the primary cause of delay is. Before the reduction warpgroup can issue the $dV$ tmas and move on to drain $dK$, it needs the reduction warp to acquire the $dKV$ lock.
+
+Aside: each cluster task produces and reduces $dK$ and $dV$ at the same time, so we have them share a lock.
+
+If we examine the reduction warp's timeline on the last inner loop iteration, the problem reveals itself. Once the final $dQ$ is computed, the reduction warp acquires the $dQ$ lock, issues the $dQ$ tmas, and releases the $dQ$ lock before finally acquiring the $dKV$ lock.
+
+As a result, after draining and staging $dV$, the reduction warpgroups spend hundreds of cycles waiting for the reduction warp to acquire the $dKV$ lock.
+
+In order to remedy this, we have the reduction warp concurrently acquire the final $dQ$ lock and the $dKV$ lock. While spinning on the $dQ$ lock, it will also poll the $dKV$ lock. If it acquires the $dKV$ lock while spinning on the final $dQ$ lock, it will indicate that to the reduction warpgroup. If not, then it will spin on the $dKV$ lock after releasing the final $dQ$ lock, just as before.
+
+Does this solve our problems? For the most part, yes. Throughput modestly rises to $955 \text{ TFLOP/s}$, but `dV_drain` and `dK_drain` fall to $60 \text{ cycles}$ and $80 \text{ cycles}$ respectively. We previously profiled the `dV_drain` at $50 \text{ cycles}$. This is not a regression, but rather within the run-to-run profile noise.
+
+One more small optimization before we look inward and finally address the fixed cost of the $dQ$ lock acquire from before.
+
+In order to hide the dKV lock acquire latency, the reduction warp attempts to acquire both the final $dQ$ lock and the $dKV$ lock at the same time. Let's see the PTX:
+```
+do {
+    if !dKVmatch -> ld.acquire.gpu.global        // dKV acquire
+    ld.acquire.gpu.global                        // dQ acquire
+    if dKV match -> mbarrier.arrive.release.cta
+}
+while !dQ match
+```
+
+We spin until we have acquired the $dQ$ lock. Each iteration, if we have not already acquired the $dKV$ lock, we attempt to acquire it. Both locks were previously released via a `red.release.gpu.global`. Therefore, in order to complete the release-acquire pattern, we must acquire the lock via `ld.acquire.gpue.global`. If we successfully acquire the $dKV$ lock, then we arrive on some mbarrier to communicate that to the reduction warpgroup.
+
+Let's take a look at the SASS this compiles to (I omitted the loop to make it easier to look at):
+```
+LDG.E.STRONG.GPU   wb=SB2
+CCTL.IVALL         wait=SB2
+LDG.E.STRONG.GPU   wb=SB3
+CCTL.IVALL         wait=SB3
+@!P0 SYNCS.ARRIVE
+@!P1 BRA exit
+```
+
+Both `ld.acquire.gpu.global` compile to a `LDG.E.STRONG.GPU` and a `CCTL.IVALL`. The `LDG` is of course the global memory read of the lock value. The `CCTL.IVALL` implements the acquire semantics.
+
+To understand what is happening here, let's back up and review the release-acquire pattern.
+
+If thread A wants its' memory operations to be visible to thread B, then it must synchronize with thread B. One possible synchronization option is the release-acquire pattern.
+
+The release-acquire pattern gaurantees that, if thread A executes the release pattern, and thread B executes the acquire pattern, then all memory operations issued by thread A prior the release pattern will be visible to all memory operations issued by thread B subsequent to the acquire pattern.
+
+Let's see how that guarnatee is implemented microarchitecturally.
+
+The release pattern consists of a release operation and a write operation. The release flushes all prior memory operations issued by the executing thread to some memory chokepoint (think l1 cache / l2 cache). The write operation communicates that those memory operations have been flushed to any thread that might be interested.
+
+Crucially, the write operation blocks until the release operation (`MEMBAR.ALL.GPU`) completes. Therefore, it must be the case that, at some memory chokepoint, all memory operations issued by thread A prior to the release operation are orderd before the write operation.
+
+The acquire pattern consists of a read operation and an acquire operation. The purpose of the read is to observe the write operation issued by the release thread. If the read operation does in fact observe the write operation, then it must the case that, at some memory chokepoint, the write operation is ordered before the read operation. Transitively, at the same memory chokepoint, all memory operations issued by thread A prior to the release operation are orderd before the read operation.
+
+In order to ensure that all memory operations issued by thread A prior the release operation are visible to all memory opeations issued by thread B subsequent to the acquire operation, the acquire operation does two things.
+
+First, it blocks on the read operation. We have no idea if the read operation observes the write operation (and is therefore ordered after it) until the read operation completes. If we do not wait for the read operation to complete, then we can provide no guarantees to the subsequent memory operations.
+
+Second, it is not enough to know that the read operation is ordered after the write operation. This implies that all of the released memory operations and the write operation will be executed before the read operation. This is necessary for the release operations to be visible to thread B's subsequent memory operations, but not sufficient. We must also invalidate any caches sitting between thread B and the memory chokepoint. Let's say that we are doing `.gpu` synchronization and the memory chokepoint is the L2 cache. If thread B's subsequent memory operations just read a stale L1 cache line, then it does not matter if the released operations are executed in the L2 cache before they are issued, as they will not observe them regardless.
+
+Tying this back to our $dQ$ / $dKV$ lock fetch, the `ld.acquire.gpu.global` compiles to a `LDG.E.STRONG.GPU` and a `CCTL.IVALL`. The `LDG` is the read operation that observes the write operation from the release pattern. It arms SB2. The `CCTL.IVALL` blocks on SB2 and invalidates all caches between the executing thread and the global memory chokepoint.
+
+Given that they are issued back to back, this synchronizes the $dQ$ lock acquire and the $dKV$ lock acquire. The goal was to hide the latency of the $dKV$ lock acquire by fetching it concurrently with the $dQ$ lock. No beuno.
+
+In order to have both reads in-flight at the same time, we decouple the `ld` from the `.acquire`:
+```
+do {
+    if !dKVmatch -> ld.relaxed.gpu.global        // dKV acquire
+    ld.relaxed.gpu.global                        // dQ acquire
+    if dKV match -> fence.acquire.gpu; mbarrier.arrive.release.cta
+}
+while !dQ match
+
+fence.acquire.gpu
+```
+
+Each `ld.acquire.gpu.global` is replaced by a `ld.relaxed.gpu.global`. When we successfully acquire either the $dQ$ or $dKV$ lock, we must issue a `fence.acquire.gpu` to complete the acquire pattern.
+
+Let's take a look at the SASS:
+```
+LDG.E.STRONG.GPU    wb=SB2
+LDG.E.STRONG.GPU    wb=SB4
+ISETP  P0           wait=SB2
+@!P0 CCTL.IVALL     wait=111111
+ISETP               wait=SB4
+@!P0 SYNCS.ARRIVE
+@!P1 BRA exit
+exit: CCTL.IVALL    wait=111111
+```
+
+Now, both the $dQ$ and $dKV$ read operations are in-flight at the same time. Additionally, rather than invalidating the caches on every poll, the `CCTL.IVALL` instructions are only issued when we we successfully acquire the $dQ$ or $dKV$ lock.
+
+While this sounds strictly better, also note that because we decoupled te `ld` from the `.acquire` in the PTX, the `CCTL.IVALL` does not solely block on the corresponding `LDG`. Rather, it blocks on all scoreboards and all outstanding memory operations. In this case, the reduction warp doesn't have any other outstanding memory operations, so this does not cost us anything. Important to note, however.
+
+Let's benchmark! After all that investigative work, throughput rose from $955 \text{ TFLOP/s}$ to $965 \text{ TFLOP/s}$. Somewhat underwhelming but at least got to examine the acquire pattern in PTX and in SASS. A worthwhile endeavor!
+
+All said and done, our main goal was to reduce the `dV_drain` and `dK_drain` wait, and they fell to $60 \text{ cycles}$ and $80 \text{ cycles}$ respectively. We next turn our attention back to the inner loop for one final optimization.
+
+### Optimization 4: Taking the Reduction Warp off the Critical Path
+Earlier in optimization 2, we said that we would address the fixed-cost latency of the $dQ$ lock acquire. We will do that now.
+
+Per inner loop iteration, it took $2500 \text{ cycles}$ to acquire the $dQ$ lock. By switching from static task assignment to global task assignment, we were able to reduce the time to acquire the $dQ$ lock to $700 \text{ cycles}$.
+
+Though this is much better than $2500 \text{ cycles}$, it is still $700 \text{ cycles}$ sat directly in the reduction warpgroup's path, and is why the compute warp still waits on `dQ_drain` for $300 \text{ cycles}$.
+
+Given that $700 \text{ cycles}$ is consistent with one round-trip to global memory, polling for the $dQ$ lock succeeds on the first attempt. If our switch to dynamic work allocation bought us enough slack in the $dQ$ reduction dependency order, then we should be able to prefetch the $dQ$ lock. This would allow us to completely hide the $dQ$ lock acquire latency from the reduction warpgroup.
+
+On each inner loop iteration, the reduction warp spins on the $dQ$ lock acquire, issues the $dQ$ tmas, and then releases the $dQ$ lock. It does not attempt to acquire the next inner loop iteration's $dQ$ lock until after releasing the current inner loop iteration's $dQ$ lock.
+
+The release operation is quite expensive, as it does not complete until all of the $dQ$ smem -> gmem tma operations are completed in their entirety. The $dQ$ ticket release takes $1200 \text{ cycles}$.
+
+In order to avoid sticking the entire release latency ahead of the next $dQ$ lock acquire, we have the reduction warp periodically issue `ld.relaxed.gpu.global` for the next $dQ$ lock while stepping through the current inner loop iteration. As a result, by the time it gets to the next inner loop iteration, it has likely already successfully acquired the $dQ$ lock. All it has to do then is issue the `fence.acquire.gpu` to complete the acquire pattern.
+
+Notably, as seen above, `ld.relaxed.gpu.global` compiles to a plain `LDG.E.STRONG.GPU`, and nothing blocks on it until the start of the next inner loop iteration. Therefore, all it costs the reduction warp on the current inner loop iteration is an issue slot.
+
+As a result of this change, the $dQ$ lock acquire time fell from $700 \text{ cycles}$ to $200 \text{ cycles}$, `dQ_drain` wait fell from $300 \text{ cycles}$ to $140 \text{ cycles}$, and throughput rose from $965 \text{ TFLOP/s}$ to $1030 \text{ TFLOP/s}$.
