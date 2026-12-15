@@ -5,6 +5,7 @@
 #include "macros.cuh"
 #include "tasks/down_residual_norm.cuh"
 #include "tasks/gate_up_scale_swiglu.cuh"
+#include "tasks/lm_head.cuh"
 #include "tasks/multi_head_attention.cuh"
 #include "tasks/out_residual_norm.cuh"
 #include "tasks/qkv_scale_norm_rope.cuh"
@@ -17,13 +18,15 @@ namespace mha = tasks::multi_head_attention;
 namespace out = tasks::out_residual_norm;
 namespace gate = tasks::gate_up_scale_swiglu;
 namespace down = tasks::down_residual_norm;
+namespace lm_head = tasks::lm_head;
 namespace util = bench::util;
 
 template<uint32_t _QKV_TASK_MODE, uint32_t _QKV_GROUP_SIZE,
          float _MHA_RESCALE_THRESHOLD, uint32_t _MHA_APPROX_PERCENT, uint32_t _MHA_HEADS_PER_GROUP,
          uint32_t _OUT_TASK_MODE, uint32_t _OUT_GROUP_SIZE,
          uint32_t _GATE_TASK_MODE, uint32_t _GATE_GROUP_SIZE,
-         uint32_t _DOWN_TASK_MODE, uint32_t _DOWN_GROUP_SIZE>
+         uint32_t _DOWN_TASK_MODE, uint32_t _DOWN_GROUP_SIZE,
+         uint32_t _LM_HEAD_TASK_MODE, uint32_t _LM_HEAD_GROUP_SIZE>
 struct config {
   // load pipe
   static constexpr uint32_t LOAD_PIPE_DEPTH = 4;
@@ -80,6 +83,9 @@ struct config {
   static constexpr uint32_t DOWN_MBAR_OFFSET = GATE_MBAR_OFFSET + (GATE::MBARS * 8);
   using DOWN = down::config<LOAD_PIPE_MBAR_OFFSET, GAMMA_PIPE_MBAR_OFFSET, COMPUTE_PIPE_MBAR_OFFSET, DOWN_MBAR_OFFSET, _DOWN_TASK_MODE, _DOWN_GROUP_SIZE>;
 
+  // lm head config
+  using LM_HEAD = lm_head::config<LOAD_PIPE_MBAR_OFFSET, COMPUTE_PIPE_MBAR_OFFSET, _LM_HEAD_TASK_MODE, _LM_HEAD_GROUP_SIZE>;
+
   // global barrier table
   struct BARRIERS {
     struct GLOBAL {
@@ -119,6 +125,11 @@ struct config {
       static constexpr uint32_t STORE_1 = 2;
       static constexpr uint32_t RESIDUAL_PIPE_BUFFER_EMPTY_0 = 13;
       static constexpr uint32_t RESIDUAL_PIPE_BUFFER_EMPTY_1 = 14;
+    };
+
+    struct LM_HEAD {
+      static constexpr uint32_t STORE_0 = 1;
+      static constexpr uint32_t STORE_1 = 2;
     };
   };
 
@@ -251,6 +262,24 @@ struct config {
   static_assert(DOWN::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_0 == BARRIERS::DOWN::RESIDUAL_PIPE_BUFFER_EMPTY_0);
   static_assert(DOWN::RESIDUAL_PIPE_BUFFER_EMPTY_BARRIER_1 == BARRIERS::DOWN::RESIDUAL_PIPE_BUFFER_EMPTY_1);
 
+  // check lm head load pipe alignment
+  static_assert(LM_HEAD::LOAD_PIPE_OFFSET == LOAD_PIPE_OFFSET);
+  static_assert(LM_HEAD::LOAD_PIPE_DEPTH == LOAD_PIPE_DEPTH);
+  static_assert(LM_HEAD::LOAD_PIPE_DEPTH * LM_HEAD::LOAD_PIPE_BUFFER_SIZE == LOAD_PIPE_SIZE);
+  static_assert(LM_HEAD::LOAD_PIPE_MBAR_OFFSET == LOAD_PIPE_MBAR_OFFSET);
+
+  // check lm head compute pipe
+  static_assert(LM_HEAD::COMPUTE_PIPE_DEPTH == COMPUTE_PIPE_DEPTH);
+  static_assert(LM_HEAD::COMPUTE_PIPE_MBAR_OFFSET == COMPUTE_PIPE_MBAR_OFFSET);
+
+  // check lm head store pipe alignment
+  static_assert(LM_HEAD::STORE_PIPE_OFFSET == STORE_PIPE_OFFSET);
+  static_assert(LM_HEAD::STORE_WARPGROUPS * LM_HEAD::STORE_PIPE_DEPTH * LM_HEAD::STORE_PIPE_BUFFER_SIZE == STORE_PIPE_SIZE);
+
+  // check lm head barriers
+  static_assert(LM_HEAD::STORE_BARRIER_0 == BARRIERS::LM_HEAD::STORE_0);
+  static_assert(LM_HEAD::STORE_BARRIER_1 == BARRIERS::LM_HEAD::STORE_1);
+
   // check total smem size
   static_assert(SMEM_SIZE + MBARS * 8 + 4 <= 232448);
 };
@@ -262,12 +291,14 @@ struct globals {
   const out::globals out_globals;
   const gate::globals gate_globals;
   const down::globals down_globals;
+  const lm_head::globals lm_head_globals;
 
   uint32_t* rms_norm_qkv_ptr;
   uint32_t* qkv_mha_ptr;
   uint32_t* mha_out_ptr;
   uint32_t* out_gate_ptr;
   uint32_t* gate_down_ptr;
+  uint32_t* down_lm_head_ptr;
 
   uint32_t epoch;
 };
@@ -393,6 +424,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
       down::load_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
+      grid_sync_thread(g.down_lm_head_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
+      lm_head::load_warp<typename CONFIG::LM_HEAD>(g.lm_head_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank, bitfield, buf_idx);
     } else if (warp_id == 1 && elect_thread()) {
       rms_norm::store_warp<typename CONFIG::RMS_NORM>(g.rms_norm_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
       grid_sync_thread(g.rms_norm_qkv_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
@@ -408,6 +442,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
       down::residual_warp<typename CONFIG::DOWN>(g.down_globals, __smem_base_addr, __mbar_base_addr, cluster_id, cta_rank);
+      grid_sync_thread(g.down_lm_head_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
     } else if (cta_rank == 0 && (warp_id == 2 || warp_id == 3) && elect_thread()) {
       grid_sync_thread(g.rms_norm_qkv_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
@@ -431,6 +466,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
       down::compute_warp<typename CONFIG::DOWN>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
+      grid_sync_thread(g.down_lm_head_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
+      lm_head::compute_warp<typename CONFIG::LM_HEAD>(g.lm_head_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
     } else if (cta_rank == 1 && (warp_id == 2 || warp_id == 3)) {
       grid_sync(g.rms_norm_qkv_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
@@ -439,6 +477,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
       grid_sync(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
       gate::row_scale_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, cluster_id, g.epoch);
+      grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      grid_sync(g.down_lm_head_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      lm_head::row_scale_warp<typename CONFIG::LM_HEAD>(g.lm_head_globals, warp_id, cluster_id, g.epoch);
     }
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
@@ -495,6 +536,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
     grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     down::store_warpgroup<typename CONFIG::DOWN>(g.down_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
+    grid_sync(g.down_lm_head_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+
+    lm_head::store_warpgroup<typename CONFIG::LM_HEAD>(g.lm_head_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, g.epoch, bitfield);
 
     asm volatile("barrier.cta.sync %0, %1;\n" :: "n"(CONFIG::BARRIERS::GLOBAL::A), "n"(2 * WARPGROUP_SIZE) : "memory");
 
@@ -539,6 +583,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
     grid_sync(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
     grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+    grid_sync(g.down_lm_head_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
   }
 }
 
@@ -549,8 +594,8 @@ __global__ void kernel(const __grid_constant__ globals g) {
 #include "sampler.cuh"
 
 template<typename CONFIG, uint32_t WARMUP_ITERS, uint32_t BENCHMARK_ITERS>
-__host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp) {
-  std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << std::endl;
+__host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp, uint32_t d_vocab) {
+  std::cout << "Batch Size: " << B << ", Sequence Length: " << T << ", Model Dimension: " << d_model << ", MLP Dimension: " << d_mlp << ", Vocab Size: " << d_vocab << std::endl;
 
   rms_norm::benchmark<typename CONFIG::RMS_NORM, false> rms_norm_bench;
   qkv::benchmark<typename CONFIG::QKV, false> qkv_bench;
@@ -558,6 +603,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   out::benchmark<typename CONFIG::OUT, false> out_bench;
   gate::benchmark<typename CONFIG::GATE, false> gate_bench;
   down::benchmark<typename CONFIG::DOWN, false> down_bench;
+  lm_head::benchmark<typename CONFIG::LM_HEAD, false> lm_head_bench;
 
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
@@ -570,7 +616,8 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
                                + mha_bench.cache_footprint(B, T, d_model, d_kv)
                                + out_bench.cache_footprint(B, T, d_model)
                                + gate_bench.cache_footprint(B, T, d_model, d_mlp)
-                               + down_bench.cache_footprint(B, T, d_model, d_mlp);
+                               + down_bench.cache_footprint(B, T, d_model, d_mlp)
+                               + lm_head_bench.cache_footprint(B, T, d_model, d_vocab);
   const size_t min_cache_footprint = size_t(l2_cache_size) * 3;
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
@@ -583,6 +630,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::vector<uint32_t*> mha_out_ptrs(buf_count);
   std::vector<uint32_t*> out_gate_ptrs(buf_count);
   std::vector<uint32_t*> gate_down_ptrs(buf_count);
+  std::vector<uint32_t*> down_lm_head_ptrs(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
     CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(float)));
     CHECK_CUDA(cudaMalloc(&rms_norm_qkv_ptrs[i], sizeof(uint32_t)));
@@ -590,6 +638,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
     CHECK_CUDA(cudaMalloc(&mha_out_ptrs[i], sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&out_gate_ptrs[i], sizeof(uint32_t)));
     CHECK_CUDA(cudaMalloc(&gate_down_ptrs[i], sizeof(uint32_t)));
+    CHECK_CUDA(cudaMalloc(&down_lm_head_ptrs[i], sizeof(uint32_t)));
   }
 
   rms_norm_bench.allocate_device_memory(buf_count);
@@ -598,6 +647,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   out_bench.allocate_device_memory(buf_count);
   gate_bench.allocate_device_memory(buf_count);
   down_bench.allocate_device_memory(buf_count);
+  lm_head_bench.allocate_device_memory(buf_count);
   std::cout << "Allocated device memory" << std::endl;
 
   // initialize device memory with random values
@@ -609,6 +659,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
     util::fill<uint32_t, util::FillMode::CONSTANT>(mha_out_ptrs[i], 1, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(out_gate_ptrs[i], 1, 0.0f);
     util::fill<uint32_t, util::FillMode::CONSTANT>(gate_down_ptrs[i], 1, 0.0f);
+    util::fill<uint32_t, util::FillMode::CONSTANT>(down_lm_head_ptrs[i], 1, 0.0f);
   }
 
   rms_norm_bench.initialize_device_memory(buf_count, seed + 60);
@@ -617,6 +668,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   out_bench.initialize_device_memory(buf_count, seed + 30);
   gate_bench.initialize_device_memory(buf_count, seed + 40);
   down_bench.initialize_device_memory(buf_count, seed + 50);
+  lm_head_bench.initialize_device_memory(buf_count, seed + 70);
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
 
@@ -627,10 +679,11 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::vector<out::globals> out_globals = out_bench.prepare_kernel_inputs(buf_count, B, T, d_model, mha_bench.o_ptrs, x_ptrs);
   std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, out_bench.z_ptrs, out_bench.ss_ptrs);
   std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, gate_bench.z_ptrs, out_bench.rs_ptrs);
+  std::vector<lm_head::globals> lm_head_globals = lm_head_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_vocab, down_bench.z_ptrs, down_bench.ss_ptrs);
 
   std::vector<globals> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{rms_norm_globals[i], qkv_globals[i], mha_globals[i], out_globals[i], gate_globals[i], down_globals[i], rms_norm_qkv_ptrs[i], qkv_mha_ptrs[i], mha_out_ptrs[i], out_gate_ptrs[i], gate_down_ptrs[i], 0});
+    g.push_back(globals{rms_norm_globals[i], qkv_globals[i], mha_globals[i], out_globals[i], gate_globals[i], down_globals[i], lm_head_globals[i], rms_norm_qkv_ptrs[i], qkv_mha_ptrs[i], mha_out_ptrs[i], out_gate_ptrs[i], gate_down_ptrs[i], down_lm_head_ptrs[i], 0});
   }
 
   // set kernel attributes
@@ -709,7 +762,8 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
                        + mha_bench.flops(B, T, d_model)
                        + out_bench.flops(B, T, d_model)
                        + gate_bench.flops(B, T, d_model, d_mlp)
-                       + down_bench.flops(B, T, d_model, d_mlp);
+                       + down_bench.flops(B, T, d_model, d_mlp)
+                       + lm_head_bench.flops(B, T, d_model, d_vocab);
   const double tflops = (double(flops) / 1e12) / runtime_s;
 
   std::cout << "Average Runtime: " << runtime_us << " us" << std::endl;
@@ -730,6 +784,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
     CHECK_CUDA(cudaFree(mha_out_ptrs[i]));
     CHECK_CUDA(cudaFree(out_gate_ptrs[i]));
     CHECK_CUDA(cudaFree(gate_down_ptrs[i]));
+    CHECK_CUDA(cudaFree(down_lm_head_ptrs[i]));
   }
   rms_norm_bench.clean_up(buf_count);
   qkv_bench.clean_up(buf_count);
@@ -737,11 +792,12 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   out_bench.clean_up(buf_count);
   gate_bench.clean_up(buf_count);
   down_bench.clean_up(buf_count);
+  lm_head_bench.clean_up(buf_count);
 }
 
 __host__
 int main() {
-  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>, 396, 198>(2, 8192, 4096, 1024, 16384);
+  benchmark<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0, 2, 16>, 140, 70>(2, 8192, 4096, 1024, 16384, 128256);
 }
 
 #else
@@ -756,6 +812,7 @@ __host__ void test(rms_norm::test_params &rms_norm_test_params,
                    out::test_params &out_test_params,
                    gate::test_params &gate_test_params,
                    down::test_params &down_test_params,
+                   lm_head::test_params &lm_head_test_params,
                    cudaStream_t stream) {
   rms_norm::test<typename CONFIG::RMS_NORM> rms_norm_test;
   qkv::test<typename CONFIG::QKV> qkv_test;
@@ -763,6 +820,7 @@ __host__ void test(rms_norm::test_params &rms_norm_test_params,
   out::test<typename CONFIG::OUT> out_test;
   gate::test<typename CONFIG::GATE> gate_test;
   down::test<typename CONFIG::DOWN> down_test;
+  lm_head::test<typename CONFIG::LM_HEAD> lm_head_test;
 
   // prepare kernel inputs
   rms_norm::globals rms_norm_globals = rms_norm_test.prepare_kernel_inputs(rms_norm_test_params);
@@ -771,6 +829,7 @@ __host__ void test(rms_norm::test_params &rms_norm_test_params,
   out::globals out_globals = out_test.prepare_kernel_inputs(out_test_params);
   gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
   down::globals down_globals = down_test.prepare_kernel_inputs(down_test_params);
+  lm_head::globals lm_head_globals = lm_head_test.prepare_kernel_inputs(lm_head_test_params);
 
   uint32_t* rms_norm_qkv_ptr;
   CHECK_CUDA(cudaMalloc(&rms_norm_qkv_ptr, sizeof(uint32_t)));
@@ -792,7 +851,11 @@ __host__ void test(rms_norm::test_params &rms_norm_test_params,
   CHECK_CUDA(cudaMalloc(&gate_down_ptr, sizeof(uint32_t)));
   CHECK_CUDA(cudaMemsetAsync(gate_down_ptr, 0, sizeof(uint32_t), stream));
 
-  globals g{rms_norm_globals, qkv_globals, mha_globals, out_globals, gate_globals, down_globals, rms_norm_qkv_ptr, qkv_mha_ptr, mha_out_ptr, out_gate_ptr, gate_down_ptr, 1};
+  uint32_t* down_lm_head_ptr;
+  CHECK_CUDA(cudaMalloc(&down_lm_head_ptr, sizeof(uint32_t)));
+  CHECK_CUDA(cudaMemsetAsync(down_lm_head_ptr, 0, sizeof(uint32_t), stream));
+
+  globals g{rms_norm_globals, qkv_globals, mha_globals, out_globals, gate_globals, down_globals, lm_head_globals, rms_norm_qkv_ptr, qkv_mha_ptr, mha_out_ptr, out_gate_ptr, gate_down_ptr, down_lm_head_ptr, 1};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
@@ -847,10 +910,18 @@ __host__ void test(rms_norm::test_params &rms_norm_test_params,
   if (gate_down != NUM_CLUSTERS) {
     throw std::runtime_error("gate -> down grid sync count " + std::to_string(gate_down) + " != " + std::to_string(NUM_CLUSTERS));
   }
+
+  // check every cluster arrived once on the down -> lm head grid sync
+  uint32_t down_lm_head;
+  CHECK_CUDA(cudaMemcpy(&down_lm_head, down_lm_head_ptr, sizeof(uint32_t), cudaMemcpyDeviceToHost));
+  CHECK_CUDA(cudaFree(down_lm_head_ptr));
+  if (down_lm_head != NUM_CLUSTERS) {
+    throw std::runtime_error("down -> lm head grid sync count " + std::to_string(down_lm_head) + " != " + std::to_string(NUM_CLUSTERS));
+  }
 }
 
 __host__
-void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp,
+void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp, uint32_t d_vocab,
                      const at::Tensor& X,
                      const at::Tensor& RMS_NORM_GAMMA,
                      at::Tensor& RMS_NORM_SS, at::Tensor& RMS_NORM_Z,
@@ -862,10 +933,13 @@ void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, ui
                      const at::Tensor& WG, const at::Tensor& WU,
                      at::Tensor& GATE_ROW_SCALE, at::Tensor& GATE_Z,
                      const at::Tensor& WD, const at::Tensor& DOWN_GAMMA,
-                     at::Tensor& DOWN_RS, at::Tensor& DOWN_SS, at::Tensor& DOWN_Z) {
+                     at::Tensor& DOWN_RS, at::Tensor& DOWN_SS, at::Tensor& DOWN_Z,
+                     const at::Tensor& WLM,
+                     at::Tensor& LM_HEAD_ROW_SCALE, at::Tensor& LM_HEAD_Z) {
   // one row scale flag per 256-row cluster task, incremented once by each cta's row scale warp
   at::Tensor qkv_row_scale_flag = at::zeros({(B * T) / 256}, X.options().dtype(at::kInt));
   at::Tensor gate_row_scale_flag = at::zeros({(B * T) / 256}, X.options().dtype(at::kInt));
+  at::Tensor lm_head_row_scale_flag = at::zeros({(B * T) / 256}, X.options().dtype(at::kInt));
 
   rms_norm::test_params rms_norm_test_params{
     B, T, d_model,
@@ -931,7 +1005,17 @@ void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, ui
     reinterpret_cast<__nv_bfloat16*>(DOWN_Z.data_ptr<at::BFloat16>()),
   };
 
-  test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(rms_norm_test_params, qkv_test_params, mha_test_params, out_test_params, gate_test_params, down_test_params, at::cuda::getCurrentCUDAStream());
+  lm_head::test_params lm_head_test_params{
+    B, T, d_model, d_vocab,
+    reinterpret_cast<__nv_bfloat16*>(DOWN_Z.data_ptr<at::BFloat16>()),
+    DOWN_SS.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(WLM.data_ptr<at::BFloat16>()),
+    LM_HEAD_ROW_SCALE.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(LM_HEAD_Z.data_ptr<at::BFloat16>()),
+    reinterpret_cast<uint32_t*>(lm_head_row_scale_flag.data_ptr<int32_t>()),
+  };
+
+  test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0, 2, 16>>(rms_norm_test_params, qkv_test_params, mha_test_params, out_test_params, gate_test_params, down_test_params, lm_head_test_params, at::cuda::getCurrentCUDAStream());
 
   // check both ctas incremented every qkv row scale flag once
   if (!qkv_row_scale_flag.eq(2).all().item<bool>()) {
@@ -942,11 +1026,16 @@ void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, ui
   if (!gate_row_scale_flag.eq(2).all().item<bool>()) {
     throw std::runtime_error("gate row scale flag count != 2");
   }
+
+  // check both ctas incremented every lm head row scale flag once
+  if (!lm_head_row_scale_flag.eq(2).all().item<bool>()) {
+    throw std::runtime_error("lm head row scale flag count != 2");
+  }
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"), pybind11::arg("d_mlp"),
+        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"), pybind11::arg("d_mlp"), pybind11::arg("d_vocab"),
         // rms norm test params
         pybind11::arg("X"),
         pybind11::arg("RMS_NORM_GAMMA"),
@@ -964,7 +1053,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         pybind11::arg("GATE_ROW_SCALE"), pybind11::arg("GATE_Z"),
         // down test params
         pybind11::arg("WD"), pybind11::arg("DOWN_GAMMA"),
-        pybind11::arg("DOWN_RS"), pybind11::arg("DOWN_SS"), pybind11::arg("DOWN_Z"));
+        pybind11::arg("DOWN_RS"), pybind11::arg("DOWN_SS"), pybind11::arg("DOWN_Z"),
+        // lm head test params
+        pybind11::arg("WLM"),
+        pybind11::arg("LM_HEAD_ROW_SCALE"), pybind11::arg("LM_HEAD_Z"));
 }
 
 #endif

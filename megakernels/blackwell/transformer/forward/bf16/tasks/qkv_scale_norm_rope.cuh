@@ -342,6 +342,7 @@ void store_warpgroup(const globals &g,
       uint32_t count;
       do {
         asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(count) : "l"(row_scale_flag_addr) : "memory");
+        if (count < 2 * epoch) __nanosleep(64);
       } while (count < 2 * epoch);
     }
     
