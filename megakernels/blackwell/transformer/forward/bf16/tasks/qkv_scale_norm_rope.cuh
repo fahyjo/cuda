@@ -803,8 +803,8 @@ struct benchmark {
   void allocate_device_memory(size_t buf_count) {
     if constexpr (SOLO) {
       x_ptrs.resize(buf_count);
+      ss_ptrs.resize(buf_count);
     }
-    ss_ptrs.resize(buf_count);
     w_ptrs.resize(buf_count);
     rope_ptrs.resize(buf_count);
     row_scale_ptrs.resize(buf_count);
@@ -814,8 +814,8 @@ struct benchmark {
     for (size_t i = 0; i < buf_count; i++) {
       if constexpr (SOLO) {
         CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+        CHECK_CUDA(cudaMalloc(&ss_ptrs[i], size_ss * sizeof(float)));
       }
-      CHECK_CUDA(cudaMalloc(&ss_ptrs[i], size_ss * sizeof(float)));
       CHECK_CUDA(cudaMalloc(&w_ptrs[i], size_w * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&rope_ptrs[i], size_rope * sizeof(float)));
       CHECK_CUDA(cudaMalloc(&row_scale_ptrs[i], size_row_scale * sizeof(float)));
@@ -829,8 +829,8 @@ struct benchmark {
     for (size_t i = 0; i < buf_count; i++) {
       if constexpr (SOLO) {
         util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+        util::fill<float, util::FillMode::UNIFORM>(ss_ptrs[i], size_ss, seed + i * 100 + 2, 0.0f, 1.0f);
       }
-      util::fill<float, util::FillMode::UNIFORM>(ss_ptrs[i], size_ss, seed + i * 100 + 2, 0.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(w_ptrs[i], size_w, seed + i * 100 + 1, -1.0f, 1.0f);
       util::fill<float, util::FillMode::CONSTANT>(row_scale_ptrs[i], size_row_scale, 0.0f);
       util::fill<uint32_t, util::FillMode::CONSTANT>(row_scale_flag_ptrs[i], size_row_scale_flag, 0.0f);
@@ -869,12 +869,17 @@ struct benchmark {
 
   __host__
   std::vector<globals> prepare_kernel_inputs(size_t buf_count, uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
-                                             const std::vector<__nv_bfloat16*> &_x_ptrs = {}) {
+                                             const std::vector<__nv_bfloat16*> &_x_ptrs = {},
+                                             const std::vector<float*> &_ss_ptrs = {}) {
     if constexpr (!SOLO) {
       if (_x_ptrs.size() != buf_count) {
         throw std::runtime_error("qkv benchmark: expected " + std::to_string(buf_count) + " x input buffers, got " + std::to_string(_x_ptrs.size()));
       }
+      if (_ss_ptrs.size() != buf_count) {
+        throw std::runtime_error("qkv benchmark: expected " + std::to_string(buf_count) + " ss input buffers, got " + std::to_string(_ss_ptrs.size()));
+      }
       x_ptrs = _x_ptrs;
+      ss_ptrs = _ss_ptrs;
     }
 
     constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
@@ -908,8 +913,8 @@ struct benchmark {
     for (size_t i = 0; i < buf_count; i++) {
       if constexpr (SOLO) {
         CHECK_CUDA(cudaFree(x_ptrs[i]));
+        CHECK_CUDA(cudaFree(ss_ptrs[i]));
       }
-      CHECK_CUDA(cudaFree(ss_ptrs[i]));
       CHECK_CUDA(cudaFree(w_ptrs[i]));
       CHECK_CUDA(cudaFree(rope_ptrs[i]));
       CHECK_CUDA(cudaFree(row_scale_ptrs[i]));

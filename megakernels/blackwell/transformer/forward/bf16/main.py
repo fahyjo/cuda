@@ -19,8 +19,9 @@ bench_image = (
   .add_local_file("tasks/multi_head_attention.cuh", f"{REMOTE_DIR}/tasks/multi_head_attention.cuh")
   .add_local_file("tasks/out_residual_norm.cuh", f"{REMOTE_DIR}/tasks/out_residual_norm.cuh")
   .add_local_file("tasks/qkv_scale_norm_rope.cuh", f"{REMOTE_DIR}/tasks/qkv_scale_norm_rope.cuh")
+  .add_local_file("tasks/rms_norm.cuh", f"{REMOTE_DIR}/tasks/rms_norm.cuh")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
-  
+
 )
 test_image = (
   modal.Image.from_registry("nvidia/cuda:13.2.0-devel-ubuntu24.04", add_python="3.12")
@@ -34,6 +35,7 @@ test_image = (
   .add_local_file("tasks/multi_head_attention.cuh", f"{REMOTE_DIR}/tasks/multi_head_attention.cuh")
   .add_local_file("tasks/out_residual_norm.cuh", f"{REMOTE_DIR}/tasks/out_residual_norm.cuh")
   .add_local_file("tasks/qkv_scale_norm_rope.cuh", f"{REMOTE_DIR}/tasks/qkv_scale_norm_rope.cuh")
+  .add_local_file("tasks/rms_norm.cuh", f"{REMOTE_DIR}/tasks/rms_norm.cuh")
   .add_local_file("test.py", f"{REMOTE_DIR}/test.py")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
   .add_local_dir(f"{REPO_ROOT}/testing", f"{REMOTE_DIR}/testing")
