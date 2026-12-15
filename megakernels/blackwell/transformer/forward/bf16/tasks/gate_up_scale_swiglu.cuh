@@ -10,6 +10,12 @@ namespace tasks::gate_up_scale_swiglu {
 
 template<uint32_t _LOAD_PIPE_MBAR_OFFSET, uint32_t _MBAR_OFFSET, uint32_t _TASK_MODE, uint32_t _GROUP_SIZE>
 struct config {
+  // rms norm config
+  static constexpr float NORM_EPS = 1e-6f;
+
+  // column tile width of the tile-local, row-wise squared sums (out output tile width)
+  static constexpr uint32_t SS_BN = 256;
+
   // output D tile dims
   static constexpr uint32_t BM = 128;
   static constexpr uint32_t BN = 256;
@@ -81,7 +87,9 @@ struct globals {
   const uint32_t d_model;
   const uint32_t d_mlp;
 
-  float const* row_scale_ptr;
+  float const* ss_ptr;
+  float* row_scale_ptr;
+  uint32_t* row_scale_flag_ptr;
 };
 
 template<typename CONFIG>
@@ -238,10 +246,70 @@ void compute_warp(const globals &g,
 
 template<typename CONFIG>
 __device__ __forceinline__
+void row_scale_warp(const globals &g,
+                    const uint32_t warp_id,
+                    const uint32_t cluster_id,
+                    const uint32_t epoch) {
+  uint32_t lane_id;
+  asm volatile("mov.u32 %0, %%laneid;\n" : "=r"(lane_id));
+
+  const uint32_t row_scale_warp_id = warp_id - 2;
+
+  const uint32_t grid_m = g.T / CONFIG::BM;
+  const uint32_t grid_n = g.d_model / CONFIG::SS_BN;
+
+  const uint64_t ss_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.ss_ptr));
+  const uint64_t row_scale_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_ptr));
+  const uint64_t row_scale_flag_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_flag_ptr));
+
+  const float inv_d_model = __frcp_rn(static_cast<float>(g.d_model));
+
+  for (int task_id = cluster_id; task_id < (grid_m >> 1); task_id += NUM_CLUSTERS) {
+    const uint32_t offset_m = (task_id * 2 * CONFIG::BM) + (row_scale_warp_id * CONFIG::BM);
+    const uint64_t ss_addr = ss_base_addr + (((offset_m * grid_n) + (lane_id * 4)) * sizeof(float));
+
+    // reduce tile-local, row-wise squared sums (gmem -> rmem)
+    float ss[4] = {0};
+    #pragma unroll 1
+    for (int iter_n = 0; iter_n < grid_n; iter_n++) {
+      float partial[4];
+      asm volatile("ld.global.v4.f32 {%0, %1, %2, %3}, [%4];\n"
+                  : "=f"(partial[0]), "=f"(partial[1]), "=f"(partial[2]), "=f"(partial[3])
+                  : "l"(ss_addr + (iter_n * CONFIG::BM * sizeof(float))) : "memory");
+      add2(ss[0], ss[1], ss[0], ss[1], partial[0], partial[1]);
+      add2(ss[2], ss[3], ss[2], ss[3], partial[2], partial[3]);
+    }
+
+    // compute row scale
+    float row_scale[4];
+    #pragma unroll
+    for (int i = 0; i < 4; i++) {
+      row_scale[i] = rsqrtf(fmaf(ss[i], inv_d_model, CONFIG::NORM_EPS));
+    }
+
+    // store row scale (rmem -> gmem)
+    const uint64_t row_scale_addr = row_scale_base_addr + ((offset_m + (lane_id * 4)) * sizeof(float));
+    asm volatile("st.global.v4.f32 [%0], {%1, %2, %3, %4};\n"
+                :: "l"(row_scale_addr), "f"(row_scale[0]), "f"(row_scale[1]), "f"(row_scale[2]), "f"(row_scale[3]) : "memory");
+
+    // order all prior generic proxy writes before all subsequent generic proxy writes
+    asm volatile("bar.warp.sync %0;\n" :: "n"(0xFFFFFFFF) : "memory");
+
+    // cta 1 warp 2 and warp 3 increment the cluster task's row scale flag
+    if (elect_thread()) {
+      const uint64_t row_scale_flag_addr = row_scale_flag_base_addr + (task_id * sizeof(uint32_t));
+      asm volatile("red.release.gpu.global.add.u32 [%0], %1;\n" :: "l"(row_scale_flag_addr), "n"(1u) : "memory");
+    }
+  }
+}
+
+template<typename CONFIG>
+__device__ __forceinline__
 void store_warpgroup(const globals &g,
                      const uint32_t warpgroup_id, const uint32_t warp_id,
                      const uint32_t __smem_base_addr, const uint32_t __mbar_base_addr, const uint32_t __tmem_base_addr,
-                     const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id) {
+                     const uint32_t cluster_id, const uint32_t cta_rank, const uint32_t lane_id,
+                     const uint32_t epoch) {
   const uint32_t store_warpgroup_id = warpgroup_id - 1;
   const uint32_t store_warp_id = warp_id % 4;
   const uint32_t store_lane_id = (store_warp_id * WARP_SIZE) + lane_id;
@@ -254,6 +322,7 @@ void store_warpgroup(const globals &g,
   const uint32_t num_tasks = problem_size / CONFIG::TASK_SIZE;
 
   const uint64_t row_scale_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_ptr));
+  const uint64_t row_scale_flag_base_addr = static_cast<uint64_t>(__cvta_generic_to_global(g.row_scale_flag_ptr));
 
   const uint32_t gate_buf_addr = __tmem_base_addr + CONFIG::GATE_BUF_OFFSET + (((cta_rank * 128) + (store_warp_id * 32)) << 16) + (store_warpgroup_id * (CONFIG::BN >> 1));
   const uint32_t value_buf_addr = __tmem_base_addr + CONFIG::VALUE_BUF_OFFSET + (((cta_rank * 128) + (store_warp_id * 32)) << 16) + (store_warpgroup_id * (CONFIG::BN >> 1));
@@ -279,10 +348,22 @@ void store_warpgroup(const globals &g,
     const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
     const uint32_t task_offset_col = (task_n * 2 * CONFIG::STORE_STAGES) + (store_warpgroup_id * CONFIG::STORE_STAGES);
 
+    // wait on row scale flag
+    if (elect_thread()) {
+      const uint64_t row_scale_flag_addr = row_scale_flag_base_addr + (task_m * sizeof(uint32_t));
+      uint32_t count;
+      do {
+        asm volatile("ld.acquire.gpu.global.u32 %0, [%1];\n" : "=r"(count) : "l"(row_scale_flag_addr) : "memory");
+      } while (count < 2 * epoch);
+    }
+
+    // order all prior generic proxy reads before all subsequent generic proxy reads
+    asm volatile("bar.warp.sync %0;\n" :: "n"(0xFFFFFFFF) : "memory");
+
     // load row scale
     const uint64_t row_scale_addr = row_scale_base_addr + ((offset_m + store_lane_id) * sizeof(float));
     float row_scale;
-    asm volatile("ld.global.nc.L1::evict_last.L2::cache_hint.b32 %0, [%1], %2;\n" : "=f"(row_scale) : "l"(row_scale_addr), "l"(row_scale_cache_policy) : "memory");
+    asm volatile("ld.global.L1::evict_last.L2::cache_hint.b32 %0, [%1], %2;\n" : "=f"(row_scale) : "l"(row_scale_addr), "l"(row_scale_cache_policy) : "memory");
     const float row_scale_half = row_scale * 0.5f;
 
     // wait on compute mbarrier
@@ -528,45 +609,55 @@ void store_warpgroup(const globals &g,
 template<typename CONFIG, bool SOLO>
 struct benchmark {
   size_t size_x;
-  size_t size_row_scale;
+  size_t size_ss;
   size_t size_wg;
   size_t size_wu;
+  size_t size_row_scale;
+  size_t size_row_scale_flag;
   size_t size_z;
 
   std::vector<__nv_bfloat16*> x_ptrs;
-  std::vector<float*> row_scale_ptrs;
+  std::vector<float*> ss_ptrs;
   std::vector<__nv_bfloat16*> wg_ptrs;
   std::vector<__nv_bfloat16*> wu_ptrs;
+  std::vector<float*> row_scale_ptrs;
+  std::vector<uint32_t*> row_scale_flag_ptrs;
   std::vector<__nv_bfloat16*> z_ptrs;
 
   __host__
   size_t cache_footprint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
     size_x = size_t(B) * T * d_model;
-    size_row_scale = size_t(B) * T;
+    size_ss = (size_t(B) * T * d_model) / CONFIG::SS_BN;
     size_wg = size_t(d_model) * d_mlp;
     size_wu = size_t(d_model) * d_mlp;
+    size_row_scale = size_t(B) * T;
+    size_row_scale_flag = (size_t(B) * T) / (2 * CONFIG::BM);
     size_z = size_t(B) * T * d_mlp;
 
-    return ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + (size_row_scale * sizeof(float));
+    return ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + ((size_ss + size_row_scale) * sizeof(float)) + (size_row_scale_flag * sizeof(uint32_t));
   }
 
   __host__
   void allocate_device_memory(size_t buf_count) {
     if constexpr (SOLO) {
       x_ptrs.resize(buf_count);
+      ss_ptrs.resize(buf_count);
     }
-    row_scale_ptrs.resize(buf_count);
     wg_ptrs.resize(buf_count);
     wu_ptrs.resize(buf_count);
+    row_scale_ptrs.resize(buf_count);
+    row_scale_flag_ptrs.resize(buf_count);
     z_ptrs.resize(buf_count);
 
     for (size_t i = 0; i < buf_count; i++) {
       if constexpr (SOLO) {
         CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
+        CHECK_CUDA(cudaMalloc(&ss_ptrs[i], size_ss * sizeof(float)));
       }
-      CHECK_CUDA(cudaMalloc(&row_scale_ptrs[i], size_row_scale * sizeof(float)));
       CHECK_CUDA(cudaMalloc(&wg_ptrs[i], size_wg * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&wu_ptrs[i], size_wu * sizeof(__nv_bfloat16)));
+      CHECK_CUDA(cudaMalloc(&row_scale_ptrs[i], size_row_scale * sizeof(float)));
+      CHECK_CUDA(cudaMalloc(&row_scale_flag_ptrs[i], size_row_scale_flag * sizeof(uint32_t)));
       CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
     }
   }
@@ -576,22 +667,29 @@ struct benchmark {
     for (size_t i = 0; i < buf_count; i++) {
       if constexpr (SOLO) {
         util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
+        util::fill<float, util::FillMode::UNIFORM>(ss_ptrs[i], size_ss, seed + i * 100 + 3, 0.0f, 1.0f);
       }
-      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + 3, 0.02f, 0.08f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wg_ptrs[i], size_wg, seed + i * 100 + 1, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wu_ptrs[i], size_wu, seed + i * 100 + 2, -1.0f, 1.0f);
+      util::fill<float, util::FillMode::CONSTANT>(row_scale_ptrs[i], size_row_scale, 0.0f);
+      util::fill<uint32_t, util::FillMode::CONSTANT>(row_scale_flag_ptrs[i], size_row_scale_flag, 0.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
     }
   }
 
   __host__
   std::vector<globals> prepare_kernel_inputs(size_t buf_count, uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp,
-                                             const std::vector<__nv_bfloat16*> &_x_ptrs = {}) {
+                                             const std::vector<__nv_bfloat16*> &_x_ptrs = {},
+                                             const std::vector<float*> &_ss_ptrs = {}) {
     if constexpr (!SOLO) {
       if (_x_ptrs.size() != buf_count) {
         throw std::runtime_error("gate benchmark: expected " + std::to_string(buf_count) + " x input buffers, got " + std::to_string(_x_ptrs.size()));
       }
+      if (_ss_ptrs.size() != buf_count) {
+        throw std::runtime_error("gate benchmark: expected " + std::to_string(buf_count) + " ss input buffers, got " + std::to_string(_ss_ptrs.size()));
+      }
       x_ptrs = _x_ptrs;
+      ss_ptrs = _ss_ptrs;
     }
 
     constexpr uint32_t W_BOX_HEIGHT = CONFIG::BN >> 1;
@@ -609,7 +707,7 @@ struct benchmark {
 
     std::vector<globals> g;
     for (size_t i = 0; i < buf_count; i++) {
-      g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], B * T, d_model, d_mlp, row_scale_ptrs[i]});
+      g.push_back(globals{x_tmaps[i], wg_tmaps[i], wu_tmaps[i], z_tmaps[i], B * T, d_model, d_mlp, ss_ptrs[i], row_scale_ptrs[i], row_scale_flag_ptrs[i]});
     }
 
     return g;
@@ -625,10 +723,12 @@ struct benchmark {
     for (size_t i = 0; i < buf_count; i++) {
       if constexpr (SOLO) {
         CHECK_CUDA(cudaFree(x_ptrs[i]));
+        CHECK_CUDA(cudaFree(ss_ptrs[i]));
       }
-      CHECK_CUDA(cudaFree(row_scale_ptrs[i]));
       CHECK_CUDA(cudaFree(wg_ptrs[i]));
       CHECK_CUDA(cudaFree(wu_ptrs[i]));
+      CHECK_CUDA(cudaFree(row_scale_ptrs[i]));
+      CHECK_CUDA(cudaFree(row_scale_flag_ptrs[i]));
       CHECK_CUDA(cudaFree(z_ptrs[i]));
     }
   }
@@ -641,10 +741,13 @@ struct test_params {
   uint32_t d_mlp;
 
   __nv_bfloat16* x_ptr;
-  float* row_scale_ptr;
+  float* ss_ptr;
   __nv_bfloat16* wg_ptr;
   __nv_bfloat16* wu_ptr;
+  float* row_scale_ptr;
   __nv_bfloat16* z_ptr;
+
+  uint32_t* row_scale_flag_ptr;
 };
 
 template<typename CONFIG>
@@ -666,7 +769,7 @@ struct test {
     CUtensorMap z_tmap;
     init_3d_tensor_map2<__nv_bfloat16, CONFIG::BM, CONFIG::STORE_TMA_K, CUtensorMapDataType::CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_64B>(&z_tmap, params.z_ptr, rows, params.d_mlp);
 
-    globals g{x_tmap, wg_tmap, wu_tmap, z_tmap, rows, params.d_model, params.d_mlp, params.row_scale_ptr};
+    globals g{x_tmap, wg_tmap, wu_tmap, z_tmap, rows, params.d_model, params.d_mlp, params.ss_ptr, params.row_scale_ptr, params.row_scale_flag_ptr};
     return g;
   }
 };

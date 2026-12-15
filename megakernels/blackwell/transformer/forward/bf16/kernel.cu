@@ -405,6 +405,12 @@ __global__ void kernel(const __grid_constant__ globals g) {
       grid_sync_thread(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
       down::compute_warp<typename CONFIG::DOWN>(g.down_globals, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, bitfield, buf_idx);
+    } else if (cta_rank == 1 && (warp_id == 2 || warp_id == 3)) {
+      qkv::row_scale_warp<typename CONFIG::QKV>(g.qkv_globals, warp_id, cluster_id, g.epoch);
+      grid_sync(g.qkv_mha_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      grid_sync(g.mha_out_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      grid_sync(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
+      gate::row_scale_warp<typename CONFIG::GATE>(g.gate_globals, warp_id, cluster_id, g.epoch);
     }
   } else if (warpgroup_id == 1 || warpgroup_id == 2) {
     // request registers
@@ -421,7 +427,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     uint32_t bitfield = 0xFFFF0000;
 
-    qkv::store_warpgroup<typename CONFIG::QKV>(g.qkv_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
+    qkv::store_warpgroup<typename CONFIG::QKV>(g.qkv_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, g.epoch, bitfield);
     grid_sync(g.qkv_mha_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     // relinquish registers
@@ -452,7 +458,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
     }
     grid_sync(g.out_gate_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
-    gate::store_warpgroup<typename CONFIG::GATE>(g.gate_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id);
+    gate::store_warpgroup<typename CONFIG::GATE>(g.gate_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, g.epoch);
     grid_sync(g.gate_down_ptr, NUM_CLUSTERS * g.epoch, warp_id, cta_rank);
 
     down::store_warpgroup<typename CONFIG::DOWN>(g.down_globals, warpgroup_id, warp_id, __smem_base_addr, __mbar_base_addr, __tmem_base_addr, cluster_id, cta_rank, lane_id, bitfield);
@@ -580,7 +586,7 @@ __host__ void benchmark(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv,
   std::vector<qkv::globals> qkv_globals = qkv_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv, x_ptrs);
   std::vector<mha::globals> mha_globals = mha_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_kv, qkv_bench.z_ptrs);
   std::vector<out::globals> out_globals = out_bench.prepare_kernel_inputs(buf_count, B, T, d_model, mha_bench.o_ptrs, x_f32_ptrs);
-  std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, out_bench.z_ptrs);
+  std::vector<gate::globals> gate_globals = gate_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, out_bench.z_ptrs, out_bench.ss_ptrs);
   std::vector<down::globals> down_globals = down_bench.prepare_kernel_inputs(buf_count, B, T, d_model, d_mlp, gate_bench.z_ptrs, out_bench.rs_ptrs);
 
   std::vector<globals> g;
@@ -790,27 +796,32 @@ __host__ void test(qkv::test_params &qkv_test_params,
 
 __host__
 void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp,
-                     const at::Tensor& X, const at::Tensor& QKV_ROW_SCALE,
+                     const at::Tensor& X, const at::Tensor& QKV_SS,
                      const at::Tensor& WQKV, const at::Tensor& QKV_GAMMA_Q, const at::Tensor& QKV_GAMMA_K, const at::Tensor& ROPE,
-                     at::Tensor& QKV_Z,
+                     at::Tensor& QKV_ROW_SCALE, at::Tensor& QKV_Z,
                      at::Tensor& MHA_Z,
                      const at::Tensor& R,
                      const at::Tensor& WO, const at::Tensor& OUT_GAMMA,
                      at::Tensor& OUT_RS, at::Tensor& OUT_SS, at::Tensor& OUT_Z,
-                     const at::Tensor& GATE_ROW_SCALE,
                      const at::Tensor& WG, const at::Tensor& WU,
-                     at::Tensor& GATE_Z,
+                     at::Tensor& GATE_ROW_SCALE, at::Tensor& GATE_Z,
                      const at::Tensor& WD, const at::Tensor& DOWN_GAMMA,
                      at::Tensor& DOWN_RS, at::Tensor& DOWN_SS, at::Tensor& DOWN_Z) {
+  // one row scale flag per 256-row cluster task, incremented once by each cta's row scale warp
+  at::Tensor qkv_row_scale_flag = at::zeros({(B * T) / 256}, X.options().dtype(at::kInt));
+  at::Tensor gate_row_scale_flag = at::zeros({(B * T) / 256}, X.options().dtype(at::kInt));
+
   qkv::test_params qkv_test_params{
     B, T, d_model, d_kv,
     reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-    QKV_ROW_SCALE.data_ptr<float>(),
+    QKV_SS.data_ptr<float>(),
     reinterpret_cast<__nv_bfloat16*>(WQKV.data_ptr<at::BFloat16>()),
     QKV_GAMMA_Q.data_ptr<float>(),
     QKV_GAMMA_K.data_ptr<float>(),
     ROPE.data_ptr<float>(),
+    QKV_ROW_SCALE.data_ptr<float>(),
     reinterpret_cast<__nv_bfloat16*>(QKV_Z.data_ptr<at::BFloat16>()),
+    reinterpret_cast<uint32_t*>(qkv_row_scale_flag.data_ptr<int32_t>()),
   };
 
   __nv_bfloat16* qkv_ptr = reinterpret_cast<__nv_bfloat16*>(QKV_Z.data_ptr<at::BFloat16>());
@@ -837,10 +848,12 @@ void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, ui
   gate::test_params gate_test_params{
     B, T, d_model, d_mlp,
     reinterpret_cast<__nv_bfloat16*>(OUT_Z.data_ptr<at::BFloat16>()),
-    GATE_ROW_SCALE.data_ptr<float>(),
+    OUT_SS.data_ptr<float>(),
     reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
+    GATE_ROW_SCALE.data_ptr<float>(),
     reinterpret_cast<__nv_bfloat16*>(GATE_Z.data_ptr<at::BFloat16>()),
+    reinterpret_cast<uint32_t*>(gate_row_scale_flag.data_ptr<int32_t>()),
   };
 
   down::test_params down_test_params{
@@ -855,15 +868,25 @@ void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, ui
   };
 
   test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(qkv_test_params, mha_test_params, out_test_params, gate_test_params, down_test_params, at::cuda::getCurrentCUDAStream());
+
+  // check both ctas incremented every qkv row scale flag once
+  if (!qkv_row_scale_flag.eq(2).all().item<bool>()) {
+    throw std::runtime_error("qkv row scale flag count != 2");
+  }
+
+  // check both ctas incremented every gate row scale flag once
+  if (!gate_row_scale_flag.eq(2).all().item<bool>()) {
+    throw std::runtime_error("gate row scale flag count != 2");
+  }
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("test_entrypoint", &test_entrypoint,
         pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"), pybind11::arg("d_mlp"),
         // qkv test params
-        pybind11::arg("X"), pybind11::arg("QKV_ROW_SCALE"),
+        pybind11::arg("X"), pybind11::arg("QKV_SS"),
         pybind11::arg("WQKV"), pybind11::arg("QKV_GAMMA_Q"), pybind11::arg("QKV_GAMMA_K"), pybind11::arg("ROPE"),
-        pybind11::arg("QKV_Z"),
+        pybind11::arg("QKV_ROW_SCALE"), pybind11::arg("QKV_Z"),
         // mha test params
         pybind11::arg("MHA_Z"),
         // out test params
@@ -871,9 +894,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
         pybind11::arg("WO"), pybind11::arg("OUT_GAMMA"),
         pybind11::arg("OUT_RS"), pybind11::arg("OUT_SS"), pybind11::arg("OUT_Z"),
         // gate test params
-        pybind11::arg("GATE_ROW_SCALE"),
         pybind11::arg("WG"), pybind11::arg("WU"),
-        pybind11::arg("GATE_Z"),
+        pybind11::arg("GATE_ROW_SCALE"), pybind11::arg("GATE_Z"),
         // down test params
         pybind11::arg("WD"), pybind11::arg("DOWN_GAMMA"),
         pybind11::arg("DOWN_RS"), pybind11::arg("DOWN_SS"), pybind11::arg("DOWN_Z"));
