@@ -225,13 +225,45 @@ def check_gate(X: torch.Tensor, SS: torch.Tensor, WG: torch.Tensor, WU: torch.Te
     check_correctness("GATE_Z", Z_reference, GATE_Z, tol=Z_bound)
 
 
-def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int):
+def check_lm_head(X: torch.Tensor, SS: torch.Tensor, W: torch.Tensor, LM_HEAD_ROW_SCALE: torch.Tensor, LM_HEAD_Z: torch.Tensor, d_model: int):
+    # kernels/b200/fused/qkv_scale_norm_rope/REPORT.md (v path: matmul, row scale, bf16)
+    rows = X.shape[0]
+    d_vocab = W.shape[1]
+    ROW_SCALE_E = 11 * I  # row scale relative error: 1/2 * (15 fp32 adds + 1 fma) + rsqrt.approx (2^-22.9)
+
+    # row scale: rsqrt(sum of the d_model / SS_BN tile-local partials / d_model + eps)
+    r = torch.rsqrt(SS.double().reshape(rows // 128, d_model // SS_BN, 128).sum(1).reshape(rows) / d_model + NORM_EPS)
+    check_correctness("LM_HEAD_ROW_SCALE", r, LM_HEAD_ROW_SCALE, tol=ROW_SCALE_E * r)
+    r = r[:, None]
+    
+    W64 = W.double()
+    W64_abs = W64.abs()
+    Z_reference = torch.empty(rows, d_vocab, dtype=torch.float32, device="cuda")
+    Z_bound = torch.empty(rows, d_vocab, dtype=torch.float32, device="cuda")
+    for r0 in range(0, rows, CHUNK):
+        r1 = min(r0 + CHUNK, rows)
+        X64 = X[r0:r1].double()
+        Z_ref = (X64 @ W64) * r[r0:r1]
+        e1_bound = C * math.sqrt(d_model) * I * (X64.abs() @ W64_abs)
+        bound = r[r0:r1] * e1_bound + ROW_SCALE_E * Z_ref.abs()
+        bound = bound + U * (Z_ref.abs() + bound)
+        Z_reference[r0:r1] = Z_ref.float()
+        Z_bound[r0:r1] = bound.float()
+        del X64, Z_ref, e1_bound, bound
+    del W64, W64_abs
+
+    # check correctness
+    check_correctness("LM_HEAD_Z", Z_reference, LM_HEAD_Z, tol=Z_bound)
+    del Z_reference, Z_bound
+
+
+def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int, d_vocab: int):
     rows = B * T
     q_heads = d_model // HEAD_DIM
     kv_heads = d_kv // HEAD_DIM
     seed = 2024
 
-    print(f"Batch Size: {B}, Sequence Length: {T}, Model Dimension: {d_model}, Q Heads: {q_heads}, KV Heads: {kv_heads}, MLP Dimension: {d_mlp}")
+    print(f"Batch Size: {B}, Sequence Length: {T}, Model Dimension: {d_model}, Q Heads: {q_heads}, KV Heads: {kv_heads}, MLP Dimension: {d_mlp}, Vocab Size: {d_vocab}")
 
     N = d_model + 2 * d_kv
 
@@ -249,8 +281,10 @@ def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int):
     DOWN_RS = torch.full((rows, d_model), float("nan"), dtype=torch.float32, device="cuda")
     DOWN_SS = torch.full((rows * d_model // 256,), float("nan"), dtype=torch.float32, device="cuda")
     DOWN_Z = torch.full((rows, d_model), float("nan"), dtype=torch.bfloat16, device="cuda")
-    outputs = (RMS_NORM_SS, RMS_NORM_Z, QKV_ROW_SCALE, QKV_Z, MHA_Z, OUT_RS, OUT_SS, OUT_Z, GATE_ROW_SCALE, GATE_Z, DOWN_RS, DOWN_SS, DOWN_Z)
-    output_names = ("RMS_NORM_SS", "RMS_NORM_Z", "QKV_ROW_SCALE", "QKV_Z", "MHA_Z", "OUT_RS", "OUT_SS", "OUT_Z", "GATE_ROW_SCALE", "GATE_Z", "DOWN_RS", "DOWN_SS", "DOWN_Z")
+    LM_HEAD_ROW_SCALE = torch.full((rows,), float("nan"), dtype=torch.float32, device="cuda")
+    LM_HEAD_Z = torch.full((rows, d_vocab), float("nan"), dtype=torch.bfloat16, device="cuda")
+    outputs = (RMS_NORM_SS, RMS_NORM_Z, QKV_ROW_SCALE, QKV_Z, MHA_Z, OUT_RS, OUT_SS, OUT_Z, GATE_ROW_SCALE, GATE_Z, DOWN_RS, DOWN_SS, DOWN_Z, LM_HEAD_ROW_SCALE, LM_HEAD_Z)
+    output_names = ("RMS_NORM_SS", "RMS_NORM_Z", "QKV_ROW_SCALE", "QKV_Z", "MHA_Z", "OUT_RS", "OUT_SS", "OUT_Z", "GATE_ROW_SCALE", "GATE_Z", "DOWN_RS", "DOWN_SS", "DOWN_Z", "LM_HEAD_ROW_SCALE", "LM_HEAD_Z")
 
     # initialize inputs
     X = torch.randn(rows, d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 2), dtype=torch.float32, device="cuda")
@@ -264,6 +298,7 @@ def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int):
     WU = torch.randn(d_model, d_mlp, generator=torch.Generator(device="cuda").manual_seed(seed + 5), dtype=torch.bfloat16, device="cuda")
     WD = torch.randn(d_mlp, d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 20), dtype=torch.bfloat16, device="cuda")
     DOWN_GAMMA = ((torch.rand(d_model, generator=torch.Generator(device="cuda").manual_seed(seed + 21), dtype=torch.float32, device="cuda")) * 0.06 + 0.02).bfloat16()
+    WLM = torch.randn(d_model, d_vocab, generator=torch.Generator(device="cuda").manual_seed(seed + 30), dtype=torch.bfloat16, device="cuda")
 
     # rope table: [B * T, 64, 2] (cos, sin) pairs of theta = fp32(pos) * fp32(freq), evaluated in fp64 and rounded to fp32
     freq = torch.tensor([math.exp(-math.log(ROPE_BASE) * (2.0 * k) / HEAD_DIM) for k in range(HEAD_DIM // 2)], dtype=torch.float64).float().cuda()
@@ -272,12 +307,12 @@ def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int):
     rope = torch.stack([theta.cos(), theta.sin()], dim=-1).float().contiguous()
     del freq, pos, theta
 
-    weights = (WQKV.T.contiguous(), WO.T.contiguous(), WG.T.contiguous(), WU.T.contiguous(), WD.T.contiguous())
+    weights = (WQKV.T.contiguous(), WO.T.contiguous(), WG.T.contiguous(), WU.T.contiguous(), WD.T.contiguous(), WLM.T.contiguous())
 
     def run(outputs):
-        RMS_NORM_SS, RMS_NORM_Z, QKV_ROW_SCALE, QKV_Z, MHA_Z, OUT_RS, OUT_SS, OUT_Z, GATE_ROW_SCALE, GATE_Z, DOWN_RS, DOWN_SS, DOWN_Z = outputs
-        WQKV_T, WO_T, WG_T, WU_T, WD_T = weights
-        test_entrypoint(B, T, d_model, d_kv, d_mlp,
+        RMS_NORM_SS, RMS_NORM_Z, QKV_ROW_SCALE, QKV_Z, MHA_Z, OUT_RS, OUT_SS, OUT_Z, GATE_ROW_SCALE, GATE_Z, DOWN_RS, DOWN_SS, DOWN_Z, LM_HEAD_ROW_SCALE, LM_HEAD_Z = outputs
+        WQKV_T, WO_T, WG_T, WU_T, WD_T, WLM_T = weights
+        test_entrypoint(B, T, d_model, d_kv, d_mlp, d_vocab,
                         X,
                         RMS_NORM_GAMMA,
                         RMS_NORM_SS, RMS_NORM_Z,
@@ -289,7 +324,9 @@ def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int):
                         WG_T, WU_T,
                         GATE_ROW_SCALE, GATE_Z,
                         WD_T, DOWN_GAMMA,
-                        DOWN_RS, DOWN_SS, DOWN_Z)
+                        DOWN_RS, DOWN_SS, DOWN_Z,
+                        WLM_T,
+                        LM_HEAD_ROW_SCALE, LM_HEAD_Z)
         torch.cuda.synchronize()
 
     print("\nTest Randn Inputs")
@@ -304,6 +341,7 @@ def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int):
     check_residual_norm(MHA_Z.reshape(rows, d_model), WO, X, OUT_GAMMA, OUT_RS, OUT_SS, OUT_Z, d_model, ("OUT_RS", "OUT_Z", "OUT_SS"))
     check_gate(OUT_Z, OUT_SS, WG, WU, GATE_ROW_SCALE, GATE_Z, d_model)
     check_residual_norm(GATE_Z, WD, OUT_RS, DOWN_GAMMA, DOWN_RS, DOWN_SS, DOWN_Z, d_mlp, ("DOWN_RS", "DOWN_Z", "DOWN_SS"))
+    check_lm_head(DOWN_Z, DOWN_SS, WLM, LM_HEAD_ROW_SCALE, LM_HEAD_Z, d_model)
 
     print("\nTest Determinism")
 
@@ -317,4 +355,4 @@ def test(B: int, T: int, d_model: int, d_kv: int, d_mlp: int):
 
 
 if __name__ == "__main__":
-    test(2, 8192, 4096, 1024, 16384)
+    test(2, 8192, 4096, 1024, 16384, 128256)
