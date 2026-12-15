@@ -269,7 +269,7 @@ const uint64_t flops = uint64_t(B) * h * ((uint64_t(4) * T * T * CONFIG::D) / 2)
 const double tflops = (double(flops) / 1e12) / runtime_s;
 ```
 
-#### Sampling
+### Sampling
 Last thing before we move onto testing - sampling. Earlier I stressed the importance of benchmarking a kernel in the steady-state window - but how do you actually know that the SM clock is settling to steady-state? How do you know that it is being throttled at all?
 
 `nvml.h` is a `C` interface that allows you to sample device stats during kernel execution. The main stat that we care about is SM clock. By periodically sampling SM clock (every $50\text{-}100 \text{ ms}$), you can verify that it is consistently settling to steady-state across benchmark runs.
@@ -279,12 +279,190 @@ You can also sample other stats, such as energy consumption, power draw and temp
 One last tip: if you are benchmarking your kernel and performance is not as good as you expected, a high SM clock could be a useful hint. If the SM clock is not being consistently throttled, then you are not saturating the tensor cores and likely need to design better kernel pipelines. Ironically, despite a lower SM clock leading to worse performance, if your SM clock is too high, you are not properly utilizing the hardware, and this will cost you more throughput then a throttled clock!
 
 ## Testing
+Next let's review how to properly test a kernel for correctness.
 
-### Exact Inputs Test
+We test our kernel in three different ways. First, we check that our kernel is about as accurate as a Torch reference solution. Second, we compute per-element error bounds and use them to compare our kernel output to an fp64 reference solution. Third, we test for determinism.
+
+### vs Torch Test
+We compute both an fp64 reference solution and a bf16 reference solution in Torch. We then compute the per-element difference between them, and test that our kernel's worst error is no greater than 2 times the bf16 reference solution's error.
 
 ### Random Inputs Test
+In this section we derive the per-element error bounds. We model the kernel's arithmetic exactly. Attention has many operations and the derivations get quite unwieldy towards the end. Ultimately, the bf16 rounding terms from P and O dominate. Not sure that the rest of the derivations are necessary for testing a kernel's numeric correctness.
+
+With $c = 4$, $I = 2^{-24}$, $U = 2^{-8}$, $E = 2^{-13}$, $R = 2^{-23}$, $M = 2^{-22}$
+```math
+\begin{gathered}
+S = Q @ K^{T}\\
+\tilde{S} = S + e_{1}\\
+|e_{1}| \leq c * \sqrt{D} * I * (|Q| \mathbin{@} |K^{T}|)\\
+(|Q| \mathbin{@} |K^{T}|)_{ij} = \sum_{k} |q_{ik}| * |k_{jk}|\\
+\leq \Big(\sum_{k} |q_{ik}|\Big) * \max_{k} |k_{jk}|\\
+\leq \Big(\sum_{k} |q_{ik}|\Big) * \max_{j,k} |k_{jk}|\\
+|(e_{1})_{ij}| \leq c * \sqrt{D} * I * \Big(\sum_{k} |q_{ik}|\Big) * \max_{j,k} |k_{jk}|
+\end{gathered}
+```
+```math
+\begin{gathered}
+H = \lambda * S - m\\
+\tilde{H} = (\lambda * \tilde{S} - m) + e_{2}\\
+= (\lambda * (S + e_{1}) - m) + e_{2}\\
+= (\lambda * S + \lambda * e_{1} - m) + e_{2}\\
+= H + \lambda * e_{1} + e_{2}\\
+= H + e_{3}, \quad e_{3} = \lambda * e_{1} + e_{2}\\
+|e_{2}| \leq I * |\lambda * \tilde{S} - m|\\
+= I * |\lambda * (S + e_{1}) - m|\\
+= I * |\lambda * S - m + \lambda * e_{1}|\\
+= I * |H + \lambda * e_{1}|\\
+\leq I * |H| + I * \lambda * |e_{1}|\\
+\approx I * |H|\\
+H = \lambda * S - m \geq \lambda * S_{\text{row min}} - \lambda * S_{\text{row max}}\\
+= -\lambda * S_{\text{range}}\\
+H = \lambda * S - m \leq \lambda * S_{\text{tile max}} - (\lambda * S_{\text{tile max}} - 8)\\
+= 8\\
+|H| \leq \max(\lambda * S_{\text{range}}, 8)\\
+|e_{2}| \leq I * \max(\lambda * S_{\text{range}}, 8)\\
+|e_{3}| \leq \lambda * |e_{1}| + |e_{2}|
+\end{gathered}
+```
+```math
+\begin{gathered}
+P = 2^{H}\\
+\tilde{P} = 2^{\tilde{H}} + e_{4}\\
+= 2^{H + \lambda * e_{1} + e_{2}} + e_{4}\\
+= 2^{H} * 2^{\lambda * e_{1} + e_{2}} + e_{4}\\
+= P * 2^{\lambda * e_{1} + e_{2}} + e_{4}\\
+|e_{4}| \leq E * |2^{\tilde{H}}|\\
+= E * 2^{\tilde{H}}\\
+= E * P * 2^{\lambda * e_{1} + e_{2}}\\
+\approx E * P * (1 + \ln 2 * (\lambda * e_{1} + e_{2}))\\
+\approx P * E\\
+e_{4} = P * \delta_{1}, \quad |\delta_{1}| \leq E\\
+\tilde{P} = P * 2^{\lambda * e_{1} + e_{2}} + e_{4}\\
+= P * 2^{\lambda * e_{1} + e_{2}} + P * \delta_{1}\\
+\approx P * (1 + \ln 2 * (\lambda * e_{1} + e_{2})) + P * \delta_{1}\\
+= P + P * \ln 2 * (\lambda * e_{1} + e_{2}) + P * \delta_{1}\\
+= P + (P * (\ln 2 * (\lambda * e_{1} + e_{2}) + \delta_{1}))\\
+= P * (1 + \ln 2 * (\lambda * e_{1} + e_{2}) + \delta_{1})\\
+= P * (1 + e_{5})\\
+|e_{5}| \leq  \ln 2 * (\lambda * |e_{1}| + |e_{2}|) + E
+\end{gathered}
+```
+```math
+\begin{gathered}
+P' = \text{bf16}(P)\\
+\tilde{P}' = \text{bf16}(\tilde{P})\\
+= \tilde{P} + e_{6}\\
+|e_{6}| \leq U * \tilde{P}\\
+= U * P * (1 + e_{5})\\
+\approx U * P\\
+e_{6} = P * \delta_{2}, \quad |\delta_{2}| \leq U\\
+\tilde{P}' = \tilde{P} + e_{6}\\
+= P * (1 + e_{5}) + P * \delta_{2}\\
+= P * (1 + e_{5} + \delta_{2})
+\end{gathered}
+```
+```math
+\begin{gathered}
+N = P \mathbin{@} V, \quad L = \sum_{j} P_{j}, \quad O = \frac{N}{L}\\
+\end{gathered}
+```
+```math
+\begin{gathered}
+\tilde{N} = \tilde{P}' \mathbin{@} V + e_{7}\\
+= (P \odot (1 + e_{5} + \delta_{2})) \mathbin{@} V + e_{7}\\
+= N + (P \odot e_{5}) \mathbin{@} V + (P \odot \delta_{2}) \mathbin{@} V + e_{7}\\
+|e_{7}| \leq c * \sqrt{n} * I * (|\tilde{P}'| \mathbin{@} |V|)\\
+= c * \sqrt{n} * I * (\tilde{P}' \mathbin{@} |V|)\\
+= c * \sqrt{n} * I * ((P * (1 + e_{5} + \delta_{2})) \mathbin{@} |V|)\\
+\approx c * \sqrt{n} * I * (P \mathbin{@} |V|)
+\end{gathered}
+```
+```math
+\begin{gathered}
+\tilde{L} = \sum_{j} \tilde{P}_{j} + e_{9}\\
+= \sum_{j} P_{j} * (1 + e_{5})_{j} + e_{9}\\
+= \sum_{j} P_{j} + \sum_{j} P_{j} * (e_{5})_{j} + e_{9}\\
+= L + \sum_{j} P_{j} * (e_{5})_{j} + e_{9}\\
+|e_{9}| \leq c * \sqrt{n} * I * \sum_{j} |\tilde{P}_{j}|\\
+= c * \sqrt{n} * I * \sum_{j} P_{j} * (1 + e_{5})_{j}\\
+\approx c * \sqrt{n} * I * \sum_{j} P_{j}\\
+= c * \sqrt{n} * I * L
+\end{gathered}
+```
+```math
+\begin{gathered}
+\tilde{L}' = \text{rcp}(\tilde{L})\\
+= \frac{1}{\tilde{L}} + e_{10}\\
+|e_{10}| \leq R * \frac{1}{\tilde{L}}\\
+e_{10} = \frac{1}{\tilde{L}} * \delta_{3}, \quad |\delta_{3}| \leq R\\
+\tilde{L}' = \frac{1}{\tilde{L}} * (1 + \delta_{3})\\
+\tilde{L} = L * (1 + a), \quad a = \frac{\sum_{j} P_{j} * (e_{5})_{j} + e_{9}}{L}\\
+\frac{1}{\tilde{L}} = \frac{1}{L} * \frac{1}{1 + a} \approx \frac{1}{L} * (1 - a)\\
+\tilde{L}' \approx \frac{1}{L} * (1 - a) * (1 + \delta_{3})\\
+\approx \frac{1}{L} * (1 - a + \delta_{3})\\
+= \frac{1}{L} * \Big(1 - \sum_{j} w_{j} * (e_{5})_{j} - \frac{e_{9}}{L} +
+\delta_{3}\Big), \quad w_{j} = \frac{P_{j}}{L}
+\end{gathered}
+```
+```math
+\begin{gathered}
+\tilde{O} = \tilde{N} * \tilde{L}' + e_{11}\\
+|e_{11}| \leq I * |\tilde{N} * \tilde{L}'| \approx I * |O|\\
+e_{11} = \tilde{N} * \tilde{L}' * \delta_{4}, \quad |\delta_{4}| \leq I\\
+\tilde{O} = \tilde{N} * \tilde{L}' * (1 + \delta_{4})\\
+\frac{\tilde{N}}{L} = O + \sum_{j} w_{j} * (e_{5})_{j} * v_{j} + \sum_{j} w_{j} *
+(\delta_{2})_{j} * v_{j} + \frac{e_{7}}{L}\\
+\tilde{N} * \tilde{L}' \approx \frac{\tilde{N}}{L} * \Big(1 - \sum_{j} w_{j} *
+(e_{5})_{j} - \frac{e_{9}}{L} + \delta_{3}\Big)\\
+\approx O + \sum_{j} w_{j} * (e_{5})_{j} * v_{j} - O * \sum_{j} w_{j} * (e_{5})_{j} +
+\sum_{j} w_{j} * (\delta_{2})_{j} * v_{j} + \frac{e_{7}}{L} - O * \frac{e_{9}}{L} + O *
+\delta_{3}\\
+= O + \sum_{j} w_{j} * (e_{5})_{j} * (v_{j} - O) + \sum_{j} w_{j} * (\delta_{2})_{j} *
+v_{j} + \frac{e_{7}}{L} - O * \frac{e_{9}}{L} + O * \delta_{3}\\
+\tilde{O} \approx O + \sum_{j} w_{j} * (e_{5})_{j} * (v_{j} - O) + \sum_{j} w_{j} *
+(\delta_{2})_{j} * v_{j} + \frac{e_{7}}{L} - O * \frac{e_{9}}{L} + O * (\delta_{3} +
+\delta_{4}) + e_{8}
+\end{gathered}
+```
+```math
+\begin{gathered}
+X = \sum_{j} w_{j} * (\delta_{2})_{j} * v_{j}\\
+\mathbb{E}[(\delta_{2})_{j}] \approx 0, \quad (\delta_{2})_{j} \text{ independent}, \quad \text{Var}((\delta_{2})_{j}) \leq U^{2}\\
+\text{Var}(X) = \sum_{j} w_{j}^{2} * v_{j}^{2} * \text{Var}((\delta_{2})_{j}) \leq U^{2} * \sum_{j} w_{j}^{2} * v_{j}^{2}\\
+|X| \lesssim c * U * \sqrt{\sum_{j} w_{j}^{2} * v_{j}^{2}}
+\end{gathered}
+```
+```math
+\begin{gathered}
+k * 8 < \lambda * S_{\text{range}} \implies k \leq \frac{\lambda * S_{\text{range}}}{8}\\
+|e_{8}^{N}| \leq k * (M + I) * \sum_{j} P_{j} * |v_{j}|\\
+|e_{8}^{L}| \leq (k * M + 2 * I) * L\\
+e_{8} = \frac{e_{8}^{N}}{L} - O * \frac{e_{8}^{L}}{L}\\
+|e_{8}| \leq k * (M + I) * \sum_{j} w_{j} * |v_{j}| + (k * M + 2 * I) * |O|
+\end{gathered}
+```
+```math
+\begin{gathered}
+\Big|\sum_{j} w_{j} * (e_{5})_{j} * (v_{j} - O)\Big| \leq \max_{j} |(e_{5})_{j}| * \Big(\sum_{j} w_{j} * |v_{j}| + |O|\Big)\\
+\Big|\sum_{j} w_{j} * (\delta_{2})_{j} * v_{j}\Big| \lesssim c * U * \sqrt{\sum_{j} w_{j}^{2} * v_{j}^{2}}\\
+\Big|\frac{e_{7}}{L}\Big| \leq c * \sqrt{n} * I * \frac{\sum_{j} P_{j} * |v_{j}|}{L} = c * \sqrt{n} * I * \sum_{j} w_{j} * |v_{j}|\\
+\Big|O * \frac{e_{9}}{L}\Big| \leq c * \sqrt{n} * I * |O|\\
+|O * (\delta_{3} + \delta_{4})| \leq (R + I) * |O|\\
+|e_{8}| \leq k * (M + I) * \sum_{j} w_{j} * |v_{j}| + (k * M + 2 * I) * |O|\\
+|\tilde{O} - O| \lesssim B, \quad B = \text{the sum of the six bounds above}
+\end{gathered}
+```
+```math
+\begin{gathered}
+\hat{O} = \text{bf16}(\tilde{O}) = \tilde{O} + e_{12}\\
+|e_{12}| \leq U * |\tilde{O}| \leq U * (|O| + B)\\
+|\hat{O} - O| \leq |\tilde{O} - O| + |e_{12}| \lesssim B + U * (|O| + B)
+\end{gathered}
+```
+
 
 ### Determinism Test
+In order to test that our kernel is deterministic, we launch two runs and compare the output of each with a per-element error bound of 0.0f.
 
 ## Formal Analysis
 In this section, we will formalize some numerics property about this kernel. First, we will prove that our implementation of Attention neither overflows nor underflows. Then, we will prove the error upper bound. Finally, we will formally derive the stabilized Flash-Attention merge operator!
