@@ -704,210 +704,6 @@ int main() {
 #include <ATen/cuda/CUDAContext.h>
 
 template<typename CONFIG>
-__host__ void qkv_test(qkv::test_params &qkv_test_params, cudaStream_t stream) {
-  qkv::test<typename CONFIG::QKV> qkv_test;
-
-  // prepare kernel inputs
-  qkv::globals qkv_globals = qkv_test.prepare_kernel_inputs(qkv_test_params);
-
-  globals g{qkv_globals, mha::globals{}, out::globals{}, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
-
-  // set kernel attributes
-  constexpr int smem_size = CONFIG::SMEM_SIZE;
-  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
-
-  // prepare kernel launch config
-  dim3 grid(NUM_CLUSTERS);
-  dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
-
-  // launch kernel
-  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
-  CHECK_CUDA(cudaGetLastError());
-  CHECK_CUDA(cudaStreamSynchronize(stream));
-}
-
-__host__
-void qkv_test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Tensor& ROW_SCALE, const at::Tensor& ROPE,
-                         const at::Tensor& GAMMA_Q, const at::Tensor& GAMMA_K, at::Tensor& Z,
-                         uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
-  qkv::test_params qkv_test_params{
-    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(W.data_ptr<at::BFloat16>()),
-    ROW_SCALE.data_ptr<float>(),
-    ROPE.data_ptr<float>(),
-    GAMMA_Q.data_ptr<float>(),
-    GAMMA_K.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
-    B, T, d_model, d_kv,
-  };
-
-  qkv_test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(qkv_test_params, at::cuda::getCurrentCUDAStream());
-}
-
-template<typename CONFIG>
-__host__ void mha_test(mha::test_params &mha_test_params, cudaStream_t stream) {
-  mha::test<typename CONFIG::MHA> mha_test;
-
-  // prepare kernel inputs
-  mha::globals mha_globals = mha_test.prepare_kernel_inputs(mha_test_params);
-
-  globals g{qkv::globals{}, mha_globals, out::globals{}, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
-
-  // set kernel attributes
-  constexpr int smem_size = CONFIG::SMEM_SIZE;
-  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
-
-  // prepare kernel launch config
-  dim3 grid(NUM_CLUSTERS);
-  dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
-
-  // launch kernel
-  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
-  CHECK_CUDA(cudaGetLastError());
-  CHECK_CUDA(cudaStreamSynchronize(stream));
-}
-
-__host__
-void mha_test_entrypoint(const at::Tensor& Q, const at::Tensor& K, const at::Tensor& V, at::Tensor& O,
-                         uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv) {
-  mha::test_params mha_test_params{
-    reinterpret_cast<__nv_bfloat16*>(Q.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(K.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(V.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-    B, T, d_model, d_kv, d_model, d_kv,
-  };
-
-  mha_test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(mha_test_params, at::cuda::getCurrentCUDAStream());
-}
-
-template<typename CONFIG>
-__host__ void out_test(out::test_params &out_test_params, cudaStream_t stream) {
-  out::test<typename CONFIG::OUT> out_test;
-
-  // prepare kernel inputs
-  out::globals out_globals = out_test.prepare_kernel_inputs(out_test_params);
-
-  globals g{qkv::globals{}, mha::globals{}, out_globals, gate::globals{}, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
-
-  // set kernel attributes
-  constexpr int smem_size = CONFIG::SMEM_SIZE;
-  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
-
-  // prepare kernel launch config
-  dim3 grid(NUM_CLUSTERS);
-  dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
-
-  // launch kernel
-  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
-  CHECK_CUDA(cudaGetLastError());
-  CHECK_CUDA(cudaStreamSynchronize(stream));
-}
-
-__host__
-void out_test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Tensor& R, const at::Tensor& GAMMA,
-                         at::Tensor& RS, at::Tensor& SS, at::Tensor& Z,
-                         uint32_t B, uint32_t T, uint32_t d_model) {
-  out::test_params out_test_params{
-    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(W.data_ptr<at::BFloat16>()),
-    R.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(GAMMA.data_ptr<at::BFloat16>()),
-    RS.data_ptr<float>(),
-    SS.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
-    B, T, d_model,
-  };
-
-  out_test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(out_test_params, at::cuda::getCurrentCUDAStream());
-}
-
-template<typename CONFIG>
-__host__ void gate_test(gate::test_params &gate_test_params, cudaStream_t stream) {
-  gate::test<typename CONFIG::GATE> gate_test;
-
-  // prepare kernel inputs
-  gate::globals gate_globals = gate_test.prepare_kernel_inputs(gate_test_params);
-
-  globals g{qkv::globals{}, mha::globals{}, out::globals{}, gate_globals, down::globals{}, nullptr, nullptr, nullptr, nullptr, 1};
-
-  // set kernel attributes
-  constexpr int smem_size = CONFIG::SMEM_SIZE;
-  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
-
-  // prepare kernel launch config
-  dim3 grid(NUM_CLUSTERS);
-  dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
-
-  // launch kernel
-  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
-  CHECK_CUDA(cudaGetLastError());
-  CHECK_CUDA(cudaStreamSynchronize(stream));
-}
-
-__host__
-void gate_test_entrypoint(const at::Tensor& X, const at::Tensor& WG, const at::Tensor& WU, const at::Tensor& ROW_SCALE,
-                          at::Tensor& Z,
-                          uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
-  gate::test_params gate_test_params{
-    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
-    ROW_SCALE.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
-    B, T, d_model, d_mlp,
-  };
-
-  gate_test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(gate_test_params, at::cuda::getCurrentCUDAStream());
-}
-
-template<typename CONFIG>
-__host__ void down_test(down::test_params &down_test_params, cudaStream_t stream) {
-  down::test<typename CONFIG::DOWN> down_test;
-
-  // prepare kernel inputs
-  down::globals down_globals = down_test.prepare_kernel_inputs(down_test_params);
-
-  globals g{qkv::globals{}, mha::globals{}, out::globals{}, gate::globals{}, down_globals, nullptr, nullptr, nullptr, nullptr, 1};
-
-  // set kernel attributes
-  constexpr int smem_size = CONFIG::SMEM_SIZE;
-  CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
-
-  // prepare kernel launch config
-  dim3 grid(NUM_CLUSTERS);
-  dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
-
-  // launch kernel
-  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
-  CHECK_CUDA(cudaGetLastError());
-  CHECK_CUDA(cudaStreamSynchronize(stream));
-}
-
-__host__
-void down_test_entrypoint(const at::Tensor& X, const at::Tensor& W, const at::Tensor& R, const at::Tensor& GAMMA,
-                          at::Tensor& RS, at::Tensor& SS, at::Tensor& Z,
-                          uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
-  down::test_params down_test_params{
-    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(W.data_ptr<at::BFloat16>()),
-    R.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(GAMMA.data_ptr<at::BFloat16>()),
-    RS.data_ptr<float>(),
-    SS.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z.data_ptr<at::BFloat16>()),
-    B, T, d_model, d_mlp,
-  };
-
-  down_test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(down_test_params, at::cuda::getCurrentCUDAStream());
-}
-
-template<typename CONFIG>
 __host__ void test(qkv::test_params &qkv_test_params,
                    mha::test_params &mha_test_params,
                    out::test_params &out_test_params,
@@ -993,112 +789,94 @@ __host__ void test(qkv::test_params &qkv_test_params,
 }
 
 __host__
-void test_entrypoint(const at::Tensor& X, const at::Tensor& WQKV, const at::Tensor& QKV_ROW_SCALE, const at::Tensor& ROPE,
-                     const at::Tensor& GAMMA_Q, const at::Tensor& GAMMA_K, at::Tensor& QKV,
-                     at::Tensor& O,
-                     const at::Tensor& WO, const at::Tensor& R, const at::Tensor& GAMMA1,
-                     at::Tensor& RS1, at::Tensor& SS1, at::Tensor& Z1,
-                     const at::Tensor& WG, const at::Tensor& WU, const at::Tensor& ROW_SCALE,
-                     at::Tensor& Z2,
-                     const at::Tensor& WD, const at::Tensor& GAMMA2,
-                     at::Tensor& RS2, at::Tensor& SS2, at::Tensor& Z3,
-                     uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp) {
+void test_entrypoint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_kv, uint32_t d_mlp,
+                     const at::Tensor& X, const at::Tensor& QKV_ROW_SCALE,
+                     const at::Tensor& WQKV, const at::Tensor& QKV_GAMMA_Q, const at::Tensor& QKV_GAMMA_K, const at::Tensor& ROPE,
+                     at::Tensor& QKV_Z,
+                     at::Tensor& MHA_Z,
+                     const at::Tensor& R,
+                     const at::Tensor& WO, const at::Tensor& OUT_GAMMA,
+                     at::Tensor& OUT_RS, at::Tensor& OUT_SS, at::Tensor& OUT_Z,
+                     const at::Tensor& GATE_ROW_SCALE,
+                     const at::Tensor& WG, const at::Tensor& WU,
+                     at::Tensor& GATE_Z,
+                     const at::Tensor& WD, const at::Tensor& DOWN_GAMMA,
+                     at::Tensor& DOWN_RS, at::Tensor& DOWN_SS, at::Tensor& DOWN_Z) {
   qkv::test_params qkv_test_params{
-    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WQKV.data_ptr<at::BFloat16>()),
-    QKV_ROW_SCALE.data_ptr<float>(),
-    ROPE.data_ptr<float>(),
-    GAMMA_Q.data_ptr<float>(),
-    GAMMA_K.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(QKV.data_ptr<at::BFloat16>()),
     B, T, d_model, d_kv,
+    reinterpret_cast<__nv_bfloat16*>(X.data_ptr<at::BFloat16>()),
+    QKV_ROW_SCALE.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(WQKV.data_ptr<at::BFloat16>()),
+    QKV_GAMMA_Q.data_ptr<float>(),
+    QKV_GAMMA_K.data_ptr<float>(),
+    ROPE.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(QKV_Z.data_ptr<at::BFloat16>()),
   };
 
-  __nv_bfloat16* qkv_ptr = reinterpret_cast<__nv_bfloat16*>(QKV.data_ptr<at::BFloat16>());
+  __nv_bfloat16* qkv_ptr = reinterpret_cast<__nv_bfloat16*>(QKV_Z.data_ptr<at::BFloat16>());
   const uint32_t qkv_row_stride = d_model + d_kv + d_kv;
   mha::test_params mha_test_params{
+    B, T, d_model, d_kv, qkv_row_stride, qkv_row_stride,
     qkv_ptr,
     qkv_ptr + d_model,
     qkv_ptr + d_model + d_kv,
-    reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-    B, T, d_model, d_kv, qkv_row_stride, qkv_row_stride,
+    reinterpret_cast<__nv_bfloat16*>(MHA_Z.data_ptr<at::BFloat16>()),
   };
 
   out::test_params out_test_params{
-    reinterpret_cast<__nv_bfloat16*>(O.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WO.data_ptr<at::BFloat16>()),
-    R.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(GAMMA1.data_ptr<at::BFloat16>()),
-    RS1.data_ptr<float>(),
-    SS1.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
     B, T, d_model,
+    reinterpret_cast<__nv_bfloat16*>(MHA_Z.data_ptr<at::BFloat16>()),
+    R.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(WO.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(OUT_GAMMA.data_ptr<at::BFloat16>()),
+    OUT_RS.data_ptr<float>(),
+    OUT_SS.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(OUT_Z.data_ptr<at::BFloat16>()),
   };
 
   gate::test_params gate_test_params{
-    reinterpret_cast<__nv_bfloat16*>(Z1.data_ptr<at::BFloat16>()),
+    B, T, d_model, d_mlp,
+    reinterpret_cast<__nv_bfloat16*>(OUT_Z.data_ptr<at::BFloat16>()),
+    GATE_ROW_SCALE.data_ptr<float>(),
     reinterpret_cast<__nv_bfloat16*>(WG.data_ptr<at::BFloat16>()),
     reinterpret_cast<__nv_bfloat16*>(WU.data_ptr<at::BFloat16>()),
-    ROW_SCALE.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z2.data_ptr<at::BFloat16>()),
-    B, T, d_model, d_mlp,
+    reinterpret_cast<__nv_bfloat16*>(GATE_Z.data_ptr<at::BFloat16>()),
   };
 
   down::test_params down_test_params{
-    reinterpret_cast<__nv_bfloat16*>(Z2.data_ptr<at::BFloat16>()),
-    reinterpret_cast<__nv_bfloat16*>(WD.data_ptr<at::BFloat16>()),
-    RS1.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(GAMMA2.data_ptr<at::BFloat16>()),
-    RS2.data_ptr<float>(),
-    SS2.data_ptr<float>(),
-    reinterpret_cast<__nv_bfloat16*>(Z3.data_ptr<at::BFloat16>()),
     B, T, d_model, d_mlp,
+    reinterpret_cast<__nv_bfloat16*>(GATE_Z.data_ptr<at::BFloat16>()),
+    OUT_RS.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(WD.data_ptr<at::BFloat16>()),
+    reinterpret_cast<__nv_bfloat16*>(DOWN_GAMMA.data_ptr<at::BFloat16>()),
+    DOWN_RS.data_ptr<float>(),
+    DOWN_SS.data_ptr<float>(),
+    reinterpret_cast<__nv_bfloat16*>(DOWN_Z.data_ptr<at::BFloat16>()),
   };
 
   test<config<1, 8, 8.0f, 10, 32, 0, 0, 1, 8, 0, 0>>(qkv_test_params, mha_test_params, out_test_params, gate_test_params, down_test_params, at::cuda::getCurrentCUDAStream());
 }
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
-  m.def("qkv_test_entrypoint", &qkv_test_entrypoint,
-        pybind11::arg("X"), pybind11::arg("W"), pybind11::arg("ROW_SCALE"), pybind11::arg("ROPE"),
-        pybind11::arg("GAMMA_Q"), pybind11::arg("GAMMA_K"), pybind11::arg("Z"),
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"));
-
-  m.def("mha_test_entrypoint", &mha_test_entrypoint,
-        pybind11::arg("Q"), pybind11::arg("K"), pybind11::arg("V"), pybind11::arg("O"),
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"));
-
-  m.def("out_test_entrypoint", &out_test_entrypoint,
-        pybind11::arg("X"), pybind11::arg("W"), pybind11::arg("R"), pybind11::arg("GAMMA"),
-        pybind11::arg("RS"), pybind11::arg("SS"), pybind11::arg("Z"),
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"));
-
-  m.def("gate_test_entrypoint", &gate_test_entrypoint,
-        pybind11::arg("X"), pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("ROW_SCALE"),
-        pybind11::arg("Z"),
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"));
-
-  m.def("down_test_entrypoint", &down_test_entrypoint,
-        pybind11::arg("X"), pybind11::arg("W"), pybind11::arg("R"), pybind11::arg("GAMMA"),
-        pybind11::arg("RS"), pybind11::arg("SS"), pybind11::arg("Z"),
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_mlp"));
-
   m.def("test_entrypoint", &test_entrypoint,
+        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"), pybind11::arg("d_mlp"),
         // qkv test params
-        pybind11::arg("X"), pybind11::arg("WQKV"), pybind11::arg("QKV_ROW_SCALE"), pybind11::arg("ROPE"),
-        pybind11::arg("GAMMA_Q"), pybind11::arg("GAMMA_K"), pybind11::arg("QKV"),
+        pybind11::arg("X"), pybind11::arg("QKV_ROW_SCALE"),
+        pybind11::arg("WQKV"), pybind11::arg("QKV_GAMMA_Q"), pybind11::arg("QKV_GAMMA_K"), pybind11::arg("ROPE"),
+        pybind11::arg("QKV_Z"),
         // mha test params
-        pybind11::arg("O"),
+        pybind11::arg("MHA_Z"),
         // out test params
-        pybind11::arg("WO"), pybind11::arg("R"), pybind11::arg("GAMMA1"),
-        pybind11::arg("RS1"), pybind11::arg("SS1"), pybind11::arg("Z1"),
+        pybind11::arg("R"),
+        pybind11::arg("WO"), pybind11::arg("OUT_GAMMA"),
+        pybind11::arg("OUT_RS"), pybind11::arg("OUT_SS"), pybind11::arg("OUT_Z"),
         // gate test params
-        pybind11::arg("WG"), pybind11::arg("WU"), pybind11::arg("ROW_SCALE"),
-        pybind11::arg("Z2"),
+        pybind11::arg("GATE_ROW_SCALE"),
+        pybind11::arg("WG"), pybind11::arg("WU"),
+        pybind11::arg("GATE_Z"),
         // down test params
-        pybind11::arg("WD"), pybind11::arg("GAMMA2"),
-        pybind11::arg("RS2"), pybind11::arg("SS2"), pybind11::arg("Z3"),
-        pybind11::arg("B"), pybind11::arg("T"), pybind11::arg("d_model"), pybind11::arg("d_kv"), pybind11::arg("d_mlp"));
+        pybind11::arg("WD"), pybind11::arg("DOWN_GAMMA"),
+        pybind11::arg("DOWN_RS"), pybind11::arg("DOWN_SS"), pybind11::arg("DOWN_Z"));
 }
 
 #endif

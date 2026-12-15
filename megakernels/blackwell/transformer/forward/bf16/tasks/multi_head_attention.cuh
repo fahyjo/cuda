@@ -2987,16 +2987,17 @@ struct benchmark {
 };
 
 struct test_params {
-  __nv_bfloat16* q_ptr;
-  __nv_bfloat16* k_ptr;
-  __nv_bfloat16* v_ptr;
-  __nv_bfloat16* o_ptr;
   uint32_t B;
   uint32_t T;
   uint32_t d_model;
   uint32_t d_kv;
   uint32_t q_row_stride;
   uint32_t kv_row_stride;
+
+  __nv_bfloat16* q_ptr;
+  __nv_bfloat16* k_ptr;
+  __nv_bfloat16* v_ptr;
+  __nv_bfloat16* o_ptr;
 };
 
 template<typename CONFIG>

@@ -528,24 +528,24 @@ void store_warpgroup(const globals &g,
 template<typename CONFIG, bool SOLO>
 struct benchmark {
   size_t size_x;
+  size_t size_row_scale;
   size_t size_wg;
   size_t size_wu;
   size_t size_z;
-  size_t size_row_scale;
 
   std::vector<__nv_bfloat16*> x_ptrs;
+  std::vector<float*> row_scale_ptrs;
   std::vector<__nv_bfloat16*> wg_ptrs;
   std::vector<__nv_bfloat16*> wu_ptrs;
   std::vector<__nv_bfloat16*> z_ptrs;
-  std::vector<float*> row_scale_ptrs;
 
   __host__
   size_t cache_footprint(uint32_t B, uint32_t T, uint32_t d_model, uint32_t d_mlp) {
     size_x = size_t(B) * T * d_model;
+    size_row_scale = size_t(B) * T;
     size_wg = size_t(d_model) * d_mlp;
     size_wu = size_t(d_model) * d_mlp;
     size_z = size_t(B) * T * d_mlp;
-    size_row_scale = size_t(B) * T;
 
     return ((size_x + size_wg + size_wu + size_z) * sizeof(__nv_bfloat16)) + (size_row_scale * sizeof(float));
   }
@@ -555,19 +555,19 @@ struct benchmark {
     if constexpr (SOLO) {
       x_ptrs.resize(buf_count);
     }
+    row_scale_ptrs.resize(buf_count);
     wg_ptrs.resize(buf_count);
     wu_ptrs.resize(buf_count);
     z_ptrs.resize(buf_count);
-    row_scale_ptrs.resize(buf_count);
 
     for (size_t i = 0; i < buf_count; i++) {
       if constexpr (SOLO) {
         CHECK_CUDA(cudaMalloc(&x_ptrs[i], size_x * sizeof(__nv_bfloat16)));
       }
+      CHECK_CUDA(cudaMalloc(&row_scale_ptrs[i], size_row_scale * sizeof(float)));
       CHECK_CUDA(cudaMalloc(&wg_ptrs[i], size_wg * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&wu_ptrs[i], size_wu * sizeof(__nv_bfloat16)));
       CHECK_CUDA(cudaMalloc(&z_ptrs[i], size_z * sizeof(__nv_bfloat16)));
-      CHECK_CUDA(cudaMalloc(&row_scale_ptrs[i], size_row_scale * sizeof(float)));
     }
   }
 
@@ -577,10 +577,10 @@ struct benchmark {
       if constexpr (SOLO) {
         util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(x_ptrs[i], size_x, seed + i * 100, -1.0f, 1.0f);
       }
+      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + 3, 0.02f, 0.08f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wg_ptrs[i], size_wg, seed + i * 100 + 1, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::UNIFORM>(wu_ptrs[i], size_wu, seed + i * 100 + 2, -1.0f, 1.0f);
       util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(z_ptrs[i], size_z, 0.0f);
-      util::fill<float, util::FillMode::UNIFORM>(row_scale_ptrs[i], size_row_scale, seed + i * 100 + 3, 0.02f, 0.08f);
     }
   }
 
@@ -626,25 +626,25 @@ struct benchmark {
       if constexpr (SOLO) {
         CHECK_CUDA(cudaFree(x_ptrs[i]));
       }
+      CHECK_CUDA(cudaFree(row_scale_ptrs[i]));
       CHECK_CUDA(cudaFree(wg_ptrs[i]));
       CHECK_CUDA(cudaFree(wu_ptrs[i]));
       CHECK_CUDA(cudaFree(z_ptrs[i]));
-      CHECK_CUDA(cudaFree(row_scale_ptrs[i]));
     }
   }
 };
 
 struct test_params {
-  __nv_bfloat16* x_ptr;
-  __nv_bfloat16* wg_ptr;
-  __nv_bfloat16* wu_ptr;
-  float* row_scale_ptr;
-  __nv_bfloat16* z_ptr;
-  
   uint32_t B;
   uint32_t T;
   uint32_t d_model;
   uint32_t d_mlp;
+
+  __nv_bfloat16* x_ptr;
+  float* row_scale_ptr;
+  __nv_bfloat16* wg_ptr;
+  __nv_bfloat16* wu_ptr;
+  __nv_bfloat16* z_ptr;
 };
 
 template<typename CONFIG>
