@@ -70,18 +70,14 @@ def test(T: int, d_model: int, K: int, mode: str):
     torch.cuda.synchronize()
 
     # compute per-element error bounds
-    u = 2.0**-24
-    o = 2.0**-8
-    c = 4.0
-    D = 25
-    gamma = lambda n: n * u / (1 - n * u)
-    M = X.abs().double() @ W.abs().double()
-    XW_bound = c * math.sqrt(K) * u * M
-    RS_bound = (1 + u) * XW_bound + u * RS_reference.abs()
-    Z_bound = (1 + u) * (1 + o) * (Z_reference.abs() + RS_bound * GAMMA.double()) - Z_reference.abs()
-    SS_bound = (tile_sum((2 * RS_reference.abs() * RS_bound)**2).sqrt()
-                + tile_sum(RS_bound**2)
-                + gamma(D) * tile_sum((RS_reference.abs() + RS_bound)**2))
+    I = 2.0**-24
+    U = 2.0**-8
+    C = 4.0
+    e1_bound = C * math.sqrt(K) * I * (X.abs().double() @ W.abs().double())
+    e2_bound = I * RS_reference.abs()
+    RS_bound = e1_bound + e2_bound
+    Z_bound = GAMMA.double().abs() * RS_bound + (I + U) * Z_reference.abs()
+    SS_bound = tile_sum((2 * RS_reference.abs() * RS_bound)**2).sqrt() + 25 * I * SS_reference
 
     # check correctness
     check_correctness("RS", RS_reference, RS, tol=RS_bound)
