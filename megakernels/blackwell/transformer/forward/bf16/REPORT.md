@@ -3,7 +3,7 @@
 ![BENCH](docs/BENCH.png)
 
 ## Model
-This kernel executes the full forward and backward pass for the following model:
+This kernel executes the full forward pass for the following model:
 ![model](docs/MODEL.png)
 
 Let's take a look at the actual tensor operations. I will use the following notation:  
