@@ -21,4 +21,6 @@ This repo contains a collection of CUDA/PTX kernels, benchmarks, and write-ups.
 ## Fused
 
 ## Megakernels
-### Transformer Training
+### Transformer
+![benchmark](megakernels/blackwell/transformer/forward/bf16/docs/BENCH.png)
+[Report](megakernels/blackwell/transformer/forward/bf16/REPORT.md)
