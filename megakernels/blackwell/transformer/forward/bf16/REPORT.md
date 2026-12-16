@@ -1,11 +1,13 @@
-# Transformer Training Megakernel Report
+# Transformer Megakernel Report
 ## Benchmark
+![BENCH](docs/BENCH.png)
+
 ## Model
 This kernel executes the full forward and backward pass for the following model:
-![model](MODEL.png)
+![model](docs/MODEL.png)
 
 Let's take a look at the actual tensor operations. I will use the following notation:  
-$B = \text{batch size} = 1$  
+$B = \text{batch size} = 2$  
 $T = \text{sequence length} = 8192$  
 $d_{model} = \text{model dimension} = 4096$  
 $h_{q} = \text{attention q head count} = 32$  
@@ -16,7 +18,6 @@ $d_{mlp} = \text{MLP dimension} = 16384$
 $v = \text{vocab size} = 128256$  
 $L = \text{transformer layer count} = ?$
 
-### Forward
 Given tokens $X \in \{0, \dots, v-1\}^{B \times T}$ and target labels $y \in \{0, \dots, v-1\}^{B \times T}$, $\text{model}(X, y)$ computes the following:
 ```math
 \begin{gathered}
