@@ -27,7 +27,7 @@ Raw sample results (including per-run SM clock, power draw, temperature, and thr
 All benchmarks were run on modal B200 via `make bench`. We benchmark against cuDNN version 9.26.0.51. We use cuda version 13.2.0.
 
 ## Algorithm
-In this section, we will walk through the series of optimizations that took this kernel from CHUD to SOTA. In a previous report for an MHA forward kernel, I spent much time syllogizing about the foundations of accelerated computing in order to motivate the kernel design. This report will be much more granular, and most optimizations will be centered around cross-proxy synchronization at cluster scope and gpu scope. We will be examining PTX, SASS, and cycles!
+In this section, we will walk through the series of optimizations that took this kernel to SOTA. In a previous report for an MHA forward kernel, I spent much time syllogizing about the foundations of accelerated computing in order to motivate the kernel design. This report will be much more granular, and most optimizations will be centered around cross-proxy synchronization at cluster scope and gpu scope. We will be examining PTX, SASS, and cycles!
 
 ### Baseline
 First, let's review the overall kernel design and see what throughput our first-effort kernel clocked.
