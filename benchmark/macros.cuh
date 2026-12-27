@@ -1,10 +1,11 @@
 #pragma once
 
 #include <cstdlib>
-#include <iostream>
+#include <cublas_v2.h>
 #include <cuda.h>
 #include <cuda_runtime.h>
-#include <cublas_v2.h>
+//#include <cudnn_frontend.h>
+#include <iostream>
 #include <nvml.h>
 
 #define CHECK_CUDA(call) \
@@ -26,6 +27,26 @@
             exit(EXIT_FAILURE); \
         } \
     } while(0)
+
+#define CHECK_CUDNN(...) \
+    do { \
+        cudnnStatus_t status_ = (__VA_ARGS__); \
+        if (status_ != CUDNN_STATUS_SUCCESS) { \
+            std::cerr << "cuDNN error in " << __FILE__ << " line " << __LINE__ \
+                      << ": " << cudnnGetErrorString(status_) << std::endl; \
+            exit(EXIT_FAILURE); \
+        } \
+    } while (0)
+
+#define CHECK_CUDNN_FE(...) \
+    do { \
+        cudnn_frontend::error_t err_ = (__VA_ARGS__); \
+        if (err_.is_bad()) { \
+            std::cerr << "cudnn_frontend error in " << __FILE__ << " line " \
+                      << __LINE__ << ": " << err_.get_message() << std::endl; \
+            exit(EXIT_FAILURE); \
+        } \
+    } while (0)
 
 #define CHECK_CU(call) \
     do { \

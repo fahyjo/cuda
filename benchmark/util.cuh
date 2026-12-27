@@ -58,7 +58,7 @@ namespace bench::util {
 
   template <typename T, FillMode MODE>
   __global__ void fill_kernel(T* data, size_t count, uint64_t seed, float a, float b) {
-    size_t idx = blockIdx.x * blockDim.x + threadIdx.x;
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= count) return;
 
     float val;
@@ -100,51 +100,34 @@ namespace bench::util {
     CHECK_CUDA(cudaGetLastError());
   }
 
-  template<typename T>
-  __host__ void check_correctness(T const* d, T const* d_ref, size_t count) {
-    std::vector<T> h(count);
-    std::vector<T> h_ref(count);
-
-    CHECK_CUDA(cudaMemcpy(h.data(), d, count * sizeof(T), cudaMemcpyDeviceToHost));
-    CHECK_CUDA(cudaMemcpy(h_ref.data(), d_ref, count * sizeof(T), cudaMemcpyDeviceToHost));
-
-    double abs_sum = 0.0, abs_max = 0.0;
-    double err_sum = 0.0, err_max = 0.0;
-    double rel_sum = 0.0, rel_max = 0.0;
-    uint64_t rel_count = 0;
-    constexpr float rel_floor = 1e-3f;
-
-    for (size_t i = 0; i < count; i++) {
-      float val = to_float<T>(h[i]);
-      float ref = to_float<T>(h_ref[i]);
-      float err = std::abs(val - ref);
-
-      abs_sum += std::abs(val);
-      abs_max = std::max(abs_max, (double)std::abs(val));
-      err_sum += err;
-      err_max = std::max(err_max, (double)err);
-
-      if (std::abs(ref) > rel_floor) {
-        double rel = err / std::abs(ref);
-        if (rel > rel_max) {
-          rel_max = rel;
-        }
-        rel_sum += rel;
-        rel_count++;
-      }
-    }
-    
-    double abs_mean = abs_sum / count;
-    double err_mean = err_sum / count;
-
-    std::cout << "abs mean: " << std::setw(12) << abs_mean << std::endl;
-    std::cout << "abs max:  " << std::setw(12) << abs_max << std::endl;
-    std::cout << "err mean: " << std::setw(12) << err_mean << std::endl;
-    std::cout << "err max:  " << std::setw(12) << err_max << std::endl;
-    std::cout << "rel mean: " << std::setw(12) << (rel_count ? rel_sum / rel_count : 0.0) << std::endl;
-    std::cout << "rel max:  " << std::setw(12) << rel_max << std::endl;
+  __global__ void fill_bytes_kernel(uint8_t* data, size_t count, uint64_t seed, uint32_t lo, uint32_t hi) {
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= count) return;
+    SplitMix64 rng(seed + idx * 0x9E3779B97F4A7C15ULL);
+    data[idx] = static_cast<uint8_t>(lo + rng.next() % (hi - lo + 1));
   }
 
+  __host__ void fill_bytes(uint8_t* data, size_t count, uint64_t seed, uint32_t lo, uint32_t hi) {
+    dim3 block(256);
+    dim3 grid((count + block.x - 1) / block.x);
+    fill_bytes_kernel<<<grid, block>>>(data, count, seed, lo, hi);
+    CHECK_CUDA(cudaGetLastError());
+  }
+
+  __global__
+  void cast_kernel(float const* x, __nv_bfloat16* y, size_t count) {
+    for (size_t i = (size_t(blockIdx.x) * blockDim.x) + threadIdx.x; i < count; i += size_t(gridDim.x) * blockDim.x) {
+      y[i] = __float2bfloat16_rn(x[i]);
+    }
+  }
+
+  __host__
+  void cast(float const* x, __nv_bfloat16* y, size_t count) {
+    dim3 block(256);
+    dim3 grid(1024);
+    cast_kernel<<<grid, block>>>(x, y, count);
+    CHECK_CUDA(cudaGetLastError());
+  }
 
   struct LaunchConfig {
     static constexpr uint32_t num_attributes = 2;
@@ -153,19 +136,24 @@ namespace bench::util {
     cudaLaunchConfig_t config = {0};
 
     __host__
-    LaunchConfig(dim3 grid, dim3 block, size_t smem_size, cudaStream_t stream, dim3 cluster_preferred, dim3 cluster_minimum) {
-      attributes[0].id = cudaLaunchAttributePreferredClusterDimension;
-      attributes[0].val.preferredClusterDim.x = cluster_preferred.x;
-      attributes[0].val.preferredClusterDim.y = cluster_preferred.y;
-      attributes[0].val.preferredClusterDim.z = cluster_preferred.z;
-
-      attributes[1].id = cudaLaunchAttributeClusterDimension;
-      attributes[1].val.clusterDim.x = cluster_minimum.x;
-      attributes[1].val.clusterDim.y = cluster_minimum.y;
-      attributes[1].val.clusterDim.z = cluster_minimum.z;
+    LaunchConfig(dim3 grid, dim3 block, size_t smem_size, cudaStream_t stream, dim3 cluster_preferred, dim3 cluster_minimum, bool set_preferred = true) {
+      unsigned n = 0;
+      if (set_preferred) {
+        attributes[n].id = cudaLaunchAttributePreferredClusterDimension;
+        attributes[n].val.preferredClusterDim.x = cluster_preferred.x;
+        attributes[n].val.preferredClusterDim.y = cluster_preferred.y;
+        attributes[n].val.preferredClusterDim.z = cluster_preferred.z;
+        ++n;
+      }
+      
+      attributes[n].id = cudaLaunchAttributeClusterDimension;
+      attributes[n].val.clusterDim.x = cluster_minimum.x;
+      attributes[n].val.clusterDim.y = cluster_minimum.y;
+      attributes[n].val.clusterDim.z = cluster_minimum.z;
+      ++n;
 
       config.attrs = attributes;
-      config.numAttrs = num_attributes;
+      config.numAttrs = n;
       config.gridDim = grid;
       config.blockDim = block;
       config.dynamicSmemBytes = smem_size;
