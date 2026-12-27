@@ -1,7 +1,7 @@
 # bf16 GEMM Report
 In this report, I'll analyze hardware utilization for a standard GEMM kernel from the perspective of compute and data movement.
 
-There are two variants of this kernel: double and single. Double concurrently accumulates two consecutive output tiles into each half of tensor memory. Single overlaps the compute of one output tile with the epilogue of the previous output tile in a ping-pong fashion. Double has better data reuse and outperforms single on all square shapes larger than $M = N = K = 2048$ and all transformer shapes besides $T \times d_{in} \times d_{out} = 8192 \times 4096 \times 4096$. The Compute and Data Movement sections of this report specifically discuss double.
+There are two variants of this kernel: double and single. Double concurrently accumulates two consecutive output tiles into each half of tensor memory. Single overlaps the compute of one output tile with the epilogue of the previous output tile in a ping-pong fashion. Double has better data reuse and outperforms single on all square shapes larger than $M = N = K = 2048$ and all transformer shapes besides $T \times d_{out} \times d_{in} \in \lbrace 8192 \times 4096 \times 4096, 8192 \times 4096 \times 16384 \rbrace$. The Compute and Data Movement sections of this report specifically discuss double.
 
 - [double kernel](double/kernel.cu)
 - [single kernel](single/kernel.cu)
@@ -17,7 +17,7 @@ There are two variants of this kernel: double and single. Double concurrently ac
 ## Benchmark
 ![benchmark](docs/BENCH.png)
 
-Per shape, we choose the stronger benchmark between double and single. Together, these kernels achieve $0.978\times$ cuBLAS throughput across square shapes and $1.009\times$ cuBLAS throughput on transformer shapes. 
+Per shape, we choose the stronger benchmark between double and single. Together, these kernels achieve $1.014\times$ cuBLAS throughput across square shapes and $1.042\times$ cuBLAS throughput on transformer shapes. 
 
 Each per-shape benchmark is the average throughput of $10 \text{ independent runs}$.
 
@@ -27,7 +27,7 @@ Raw benchmark results (including per-run throughput, average runtime, average SM
 
 Raw sample results (including per-run SM clock, power draw, temperature, and throttle events) are available [here](double/SAMPLE.md) for double and [here](single/SAMPLE.md) for single.
 
-All benchmarks were run on modal B200s via `make bench`. We use cuda version 13.2.0.
+All benchmarks were run on modal B200s via `make bench`. We use cuda version 13.5.1.
 
 ## Test
 ### Random Inputs
