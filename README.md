@@ -18,8 +18,6 @@ This repo contains a collection of CUDA/PTX kernels, benchmarks, and write-ups.
 ![benchmark](kernels/b200/gemm/nvfp4/docs/BENCH.png)
 [Report](kernels/b200/gemm/nvfp4/REPORT.md)
 
-## Fused
-
 ## Megakernels
 ### Transformer
 ![benchmark](megakernels/blackwell/transformer/forward/bf16/docs/BENCH.png)
