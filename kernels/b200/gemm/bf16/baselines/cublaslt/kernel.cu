@@ -570,6 +570,8 @@ __host__ void benchmark_split(uint32_t M, uint32_t N, uint32_t K) {
 
 __host__
 int main() {
+  CHECK_CUBLAS(cublasLtHeuristicsCacheSetCapacity(0));
+
   benchmark_full<12000, 8000>(2048, 2048, 2048);
   benchmark_full<12000, 8000>(4096, 4096, 4096);
   benchmark_split<3000, 2000>(8192, 8192, 8192);
@@ -593,6 +595,8 @@ int main() {
 
 __host__
 void test(__nv_bfloat16* A, __nv_bfloat16* B, __nv_bfloat16* D, uint32_t M, uint32_t N, uint32_t K, cudaStream_t stream) {
+  CHECK_CUBLAS(cublasLtHeuristicsCacheSetCapacity(0));
+
   // device and SM pool handles
   CUdevice dev;
   CHECK_CU(cuDeviceGet(&dev, 0));
