@@ -13,14 +13,14 @@ APP_NAME = os.environ.get("APP_NAME", "b200-nvfp4-gemm")
 
 
 bench_image = (
-  modal.Image.from_registry("nvidia/cuda:13.2.0-devel-ubuntu24.04", add_python="3.12")
+  modal.Image.from_registry("nvidia/cuda:13.5.1-devel-ubuntu24.04", add_python="3.12")
   .entrypoint([])
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
   .add_local_file("Makefile", f"{REMOTE_DIR}/Makefile")
   .add_local_dir(f"{REPO_ROOT}/benchmark", f"{REMOTE_DIR}/benchmark")
 )
 test_image = (
-  modal.Image.from_registry("nvidia/cuda:13.2.0-devel-ubuntu24.04", add_python="3.12")
+  modal.Image.from_registry("nvidia/cuda:13.5.1-devel-ubuntu24.04", add_python="3.12")
   .entrypoint([])
   .uv_pip_install("torch", "numpy", index_url="https://download.pytorch.org/whl/cu130")
   .add_local_file("kernel.cu", f"{REMOTE_DIR}/kernel.cu")
@@ -39,7 +39,7 @@ def run_kernel(args):
     raise RuntimeError(f"{' '.join(args)} failed with exit code {e.returncode}") from e
 
 
-@app.function(gpu="B200", image=bench_image, timeout=180)
+@app.function(gpu="B200", image=bench_image, timeout=300)
 def benchmark():
   print("Booting on B200 ...\n", flush=True)
   print("Compiling and Running Benchmark ...\n", flush=True)

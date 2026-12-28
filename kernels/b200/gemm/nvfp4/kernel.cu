@@ -1,7 +1,11 @@
+#include <cuda.h>
 #include <cublasLt.h>
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
 #include <cuda_fp4.h>
+#include <array>
+#include <cassert>
+#include <cmath>
 #include <iostream>
 #include "macros.cuh"
 #include "util.cuh"
@@ -12,7 +16,6 @@ static constexpr uint32_t WARP_SIZE = 32;
 static constexpr uint32_t WARPGROUP_SIZE = WARP_SIZE * 4;
 static constexpr uint32_t CTA_SIZE = WARPGROUP_SIZE * 3;
 static constexpr uint32_t CLUSTER_SIZE = 2;
-static constexpr uint32_t NUM_CLUSTERS = 74;
 
 template<uint32_t _TASK_MODE, uint32_t _GROUP_SIZE, uint32_t _LOAD_PIPE_DEPTH>
 struct config {
@@ -106,6 +109,10 @@ struct globals {
   const uint32_t K;
 
   const uint64_t K_BLOCKS;
+
+  const uint32_t task_grid_m;
+  const uint32_t task_m_offset;
+  const uint32_t num_clusters;
 };
 
 __device__ __forceinline__
@@ -323,11 +330,13 @@ __global__ void kernel(const __grid_constant__ globals g) {
     uint32_t cta_rank;
     asm volatile("mov.u32 %0, %%cluster_ctarank;\n" : "=r"(cta_rank));
 
-    const uint32_t grid_m = g.M / CONFIG::BM;
-    const uint32_t grid_n = g.N / CONFIG::BN;
+    const uint32_t task_grid_m = g.task_grid_m;
+    const uint32_t task_grid_n = g.N / CONFIG::BN;
     const uint32_t grid_k = g.K / CONFIG::BK;
 
-    const uint32_t num_tasks = (grid_m >> 1) * grid_n;
+    const uint32_t num_clusters = g.num_clusters;
+    const uint32_t num_tasks = task_grid_m * task_grid_n;
+    const uint32_t task_m_offset = g.task_m_offset;
 
     uint32_t bitfield = 0xFFFF0000;
     uint32_t buf_idx = 0;
@@ -341,9 +350,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       constexpr float fraction = 1.0f;
       asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
-      for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
-        const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
+      for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
+        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, task_grid_m, task_grid_n);
+        const uint32_t offset_m = ((task_m_offset + task_m) * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
         const uint32_t offset_n = (task_n * CONFIG::BN) + (cta_rank * (CONFIG::BN >> 1));
 
         for (int iter_k = 0; iter_k < grid_k; iter_k++) {
@@ -381,9 +390,9 @@ __global__ void kernel(const __grid_constant__ globals g) {
       constexpr float fraction = 1.0f;
       asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, %1;\n" : "=l"(cache_policy) : "f"(fraction));
 
-      for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
-        const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
+      for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
+        const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, task_grid_m, task_grid_n);
+        const uint32_t offset_m = ((task_m_offset + task_m) * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
         const uint32_t offset_n = task_n * CONFIG::BN;
 
         const uint32_t sfa_box_offset = (offset_m / CONFIG::SF_TILE_HEIGHT) * g.K_BLOCKS;
@@ -438,7 +447,7 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
       uint32_t sf_buf_idx = 0;
 
-      for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
+      for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
         // wait on store mbarrier
         const uint32_t store_mbar_addr = compute_pipe_mbar_addr + 8;
         mbarrier_try_wait(store_mbar_addr, (bitfield >> 16) & 0x1);
@@ -543,19 +552,21 @@ __global__ void kernel(const __grid_constant__ globals g) {
     const uint32_t store_warpgroup_id = warpgroup_id - 1;
     const uint32_t store_warp_id = warp_id % 4;
 
-    const uint32_t grid_m = g.M / CONFIG::BM;
-    const uint32_t grid_n = g.N / CONFIG::BN;
+    const uint32_t task_grid_m = g.task_grid_m;
+    const uint32_t task_grid_n = g.N / CONFIG::BN;
 
-    const uint32_t num_tasks = (grid_m >> 1) * grid_n;
+    const uint32_t num_clusters = g.num_clusters;
+    const uint32_t num_tasks = task_grid_m * task_grid_n;
+    const uint32_t task_m_offset = g.task_m_offset;
 
     const uint32_t compute_pipe_addr = __tmem_base_addr + (store_warpgroup_id * (CONFIG::BN >> 1)) + (((cta_rank * 128) + (store_warp_id * 32)) << 16);
     const uint32_t compute_pipe_mbar_addr = __mbar_base_addr + CONFIG::COMPUTE_PIPE_MBAR_OFFSET;
 
     uint32_t bitfield = 0xFFFF0000;
 
-    for (int task_id = cluster_id; task_id < num_tasks; task_id += NUM_CLUSTERS) {
-      const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, grid_m >> 1, grid_n);
-      const uint32_t offset_m = (task_m * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
+    for (int task_id = cluster_id; task_id < num_tasks; task_id += num_clusters) {
+      const auto [task_m, task_n] = compute_task_coords<CONFIG>(task_id, task_grid_m, task_grid_n);
+      const uint32_t offset_m = ((task_m_offset + task_m) * 2 * CONFIG::BM) + (cta_rank * CONFIG::BM);
       const uint32_t offset_n = (task_n * CONFIG::BN) + (store_warpgroup_id * (CONFIG::BN >> 1));
 
       const uint64_t task_d_addr = d_base_addr + ((((uint64_t(offset_m) + (store_warp_id * 32) + lane_id) * g.N) + offset_n) * sizeof(__nv_bfloat16));
@@ -727,6 +738,30 @@ __host__ void init_sf_tensor_map(CUtensorMap* tmap, uint8_t* ptr, uint64_t rows,
   ));
 }
 
+__host__ std::array<uint32_t, 2> task_row_split(uint32_t task_grid_m, uint32_t task_grid_n, const uint32_t clusters[2]) {
+  const double share = double(task_grid_m) * clusters[0] / (clusters[0] + clusters[1]);
+
+  uint32_t best_rows = 0;
+  uint64_t best_waves = UINT64_MAX;
+  double best_dist = 0.0;
+  for (uint32_t rows = 0; rows <= task_grid_m; rows++) {
+    const uint64_t waves_0 = (uint64_t(rows) * task_grid_n + clusters[0] - 1) / clusters[0];
+    const uint64_t waves_1 = (uint64_t(task_grid_m - rows) * task_grid_n + clusters[1] - 1) / clusters[1];
+    const uint64_t waves = std::max(waves_0, waves_1);
+    const double dist = std::fabs(double(rows) - share);
+    if (waves < best_waves || (waves == best_waves && dist < best_dist)) {
+      best_rows = rows;
+      best_waves = waves;
+      best_dist = dist;
+    }
+  }
+  return {best_rows, task_grid_m - best_rows};
+}
+
+__host__ size_t round_up(size_t bytes, size_t granularity) {
+  return (bytes + granularity - 1) / granularity * granularity;
+}
+
 #ifndef TEST_COMPILE
 
 #include <chrono>
@@ -743,6 +778,49 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   // cooldown between benchmarks
   std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 
+  // init runtime
+  CHECK_CUDA(cudaFree(nullptr));
+
+  // device and SM pool handles
+  CUdevice dev;
+  CHECK_CU(cuDeviceGet(&dev, 0));
+  CUdevResource sms;
+  CHECK_CU(cuDeviceGetDevResource(dev, &sms, CU_DEV_RESOURCE_TYPE_SM));
+
+  // split SM pool into per-die groups
+  CU_DEV_SM_RESOURCE_GROUP_PARAMS params[2] = {};
+  params[0].coscheduledSmCount = CLUSTER_SIZE;
+  params[0].flags = CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_ID | CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_SUPPLEMENTAL_SMS;
+  params[0].localityDomainId = 0;
+  params[1].coscheduledSmCount = CLUSTER_SIZE;
+  params[1].flags = CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_ID | CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_SUPPLEMENTAL_SMS;
+  params[1].localityDomainId = 1;
+  CHECK_CU(cuDevSmResourceSplit(nullptr, 2, &sms, nullptr, 0, params));
+  CUdevResource die_sms[2];
+  CHECK_CU(cuDevSmResourceSplit(die_sms, 2, &sms, nullptr, 0, params));
+
+  // create per-die streams
+  CUdevResourceDesc desc[2] = {};
+  CHECK_CU(cuDevResourceGenerateDesc(&desc[0], &die_sms[0], 1));
+  CHECK_CU(cuDevResourceGenerateDesc(&desc[1], &die_sms[1], 1));
+
+  CUgreenCtx ctx[2] = {};
+  CHECK_CU(cuGreenCtxCreate(&ctx[0], desc[0], dev, CU_GREEN_CTX_DEFAULT_STREAM));
+  CHECK_CU(cuGreenCtxCreate(&ctx[1], desc[1], dev, CU_GREEN_CTX_DEFAULT_STREAM));
+
+  CUstream cu_streams[2] = {};
+  CHECK_CU(cuGreenCtxStreamCreate(&cu_streams[0], ctx[0], CU_STREAM_NON_BLOCKING, 0));
+  CHECK_CU(cuGreenCtxStreamCreate(&cu_streams[1], ctx[1], CU_STREAM_NON_BLOCKING, 0));
+
+  cudaStream_t streams[2] = {};
+  streams[0] = reinterpret_cast<cudaStream_t>(cu_streams[0]);
+  streams[1] = reinterpret_cast<cudaStream_t>(cu_streams[1]);
+
+  // calculate task row split
+  const uint32_t clusters[2] = {die_sms[0].sm.smCount / CLUSTER_SIZE, die_sms[1].sm.smCount / CLUSTER_SIZE};
+  const auto task_rows = task_row_split(M / (2 * CONFIG::BM), N / CONFIG::BN, clusters);
+  std::cout << "Die SMs: " << die_sms[0].sm.smCount << " / " << die_sms[1].sm.smCount << ", task rows: " << task_rows[0] << " / " << task_rows[1] << std::endl;
+
   // l2 cache eviction - multiple buffer groups
   int l2_cache_size;
   CHECK_CUDA(cudaDeviceGetAttribute(&l2_cache_size, cudaDevAttrL2CacheSize, 0));
@@ -758,22 +836,98 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   const size_t buf_count = (cache_footprint > min_cache_footprint) ? 2 : (min_cache_footprint / cache_footprint) + 1;
 
   // allocate device memory
+  CUmemAllocationProp prop = {};
+  prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
+  prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE_LOCALITY_DOMAIN;
+  prop.location.id = 0;
+
+  size_t granularity;
+  CHECK_CU(cuMemGetAllocationGranularity(&granularity, &prop, CU_MEM_ALLOC_GRANULARITY_RECOMMENDED));
+
+  std::vector<CUdeviceptr> a_dev_ptrs(buf_count);
+  std::vector<CUdeviceptr> b_dev_ptrs(buf_count);
+  std::vector<CUdeviceptr> sfa_dev_ptrs(buf_count);
+  std::vector<CUdeviceptr> sfb_dev_ptrs(buf_count);
+  std::vector<CUdeviceptr> d_dev_ptrs(buf_count);
+
+  std::vector<std::array<CUmemGenericAllocationHandle, 2>> a_handles(buf_count);
+  std::vector<std::array<CUmemGenericAllocationHandle, 2>> b_handles(buf_count);
+  std::vector<std::array<CUmemGenericAllocationHandle, 2>> sfa_handles(buf_count);
+  std::vector<std::array<CUmemGenericAllocationHandle, 2>> sfb_handles(buf_count);
+  std::vector<std::array<CUmemGenericAllocationHandle, 2>> d_handles(buf_count);
+
   std::vector<uint8_t*> a_ptrs(buf_count);
   std::vector<uint8_t*> b_ptrs(buf_count);
-
   std::vector<uint8_t*> sfa_ptrs(buf_count);
   std::vector<uint8_t*> sfb_ptrs(buf_count);
-
   std::vector<__nv_bfloat16*> d_ptrs(buf_count);
+  
+  const size_t a_counts[2] = {(size_t)task_rows[0] * CONFIG::BM * 2 * (K >> 1), (size_t)task_rows[1] * CONFIG::BM * 2 * (K >> 1)};
+  const size_t b_counts[2] = {size_b >> 1, size_b >> 1};
+  const size_t sfa_counts[2] = {(size_t)task_rows[0] * (CONFIG::BM * 2 / CONFIG::SF_TILE_HEIGHT) * (K / 64) * CONFIG::SF_ATOM_SIZE,
+                                (size_t)task_rows[1] * (CONFIG::BM * 2 / CONFIG::SF_TILE_HEIGHT) * (K / 64) * CONFIG::SF_ATOM_SIZE};
+  const size_t sfb_counts[2] = {size_sfb, size_sfb};
+  const size_t d_counts[2] = {(size_t)task_rows[0] * CONFIG::BM * 2 * N, (size_t)task_rows[1] * CONFIG::BM * 2 * N};
 
+  const size_t a_size[2] = {round_up(a_counts[0], granularity), round_up(a_counts[1], granularity)};
+  const size_t b_size[2] = {round_up(b_counts[0], granularity), round_up(b_counts[1], granularity)};
+  const size_t sfa_size[2] = {round_up(sfa_counts[0] * sizeof(__nv_fp8_e4m3), granularity), round_up(sfa_counts[1] * sizeof(__nv_fp8_e4m3), granularity)};
+  const size_t sfb_size[2] = {round_up(sfb_counts[0] * sizeof(__nv_fp8_e4m3), granularity), round_up(sfb_counts[1] * sizeof(__nv_fp8_e4m3), granularity)};
+  const size_t d_size[2] = {round_up(d_counts[0] * sizeof(__nv_bfloat16), granularity), round_up(d_counts[1] * sizeof(__nv_bfloat16), granularity)};
+
+  CUmemAccessDesc access = {};
+  access.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+  access.location.id = 0;
+  access.flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
   for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaMalloc(&a_ptrs[i], size_a >> 1));
-    CHECK_CUDA(cudaMalloc(&b_ptrs[i], size_b >> 1));
+    // reserve virtual address ranges
+    CHECK_CU(cuMemAddressReserve(&a_dev_ptrs[i], a_size[0] + a_size[1], 0, 0, 0));
+    CHECK_CU(cuMemAddressReserve(&b_dev_ptrs[i], b_size[0] + b_size[1], 0, 0, 0));
+    CHECK_CU(cuMemAddressReserve(&sfa_dev_ptrs[i], sfa_size[0] + sfa_size[1], 0, 0, 0));
+    CHECK_CU(cuMemAddressReserve(&sfb_dev_ptrs[i], sfb_size[0] + sfb_size[1], 0, 0, 0));
+    CHECK_CU(cuMemAddressReserve(&d_dev_ptrs[i], d_size[0] + d_size[1], 0, 0, 0));
 
-    CHECK_CUDA(cudaMalloc(&sfa_ptrs[i], size_sfa * sizeof(__nv_fp8_e4m3)));
-    CHECK_CUDA(cudaMalloc(&sfb_ptrs[i], size_sfb * sizeof(__nv_fp8_e4m3)));
+    // allocate physical memory
+    prop.location.localized.localityDomainId = 0;
+    CHECK_CU(cuMemCreate(&a_handles[i][0], a_size[0], &prop, 0));
+    CHECK_CU(cuMemCreate(&b_handles[i][0], b_size[0], &prop, 0));
+    CHECK_CU(cuMemCreate(&sfa_handles[i][0], sfa_size[0], &prop, 0));
+    CHECK_CU(cuMemCreate(&sfb_handles[i][0], sfb_size[0], &prop, 0));
+    CHECK_CU(cuMemCreate(&d_handles[i][0], d_size[0], &prop, 0));
 
-    CHECK_CUDA(cudaMalloc(&d_ptrs[i], size_d * sizeof(__nv_bfloat16)));
+    prop.location.localized.localityDomainId = 1;
+    CHECK_CU(cuMemCreate(&a_handles[i][1], a_size[1], &prop, 0));
+    CHECK_CU(cuMemCreate(&b_handles[i][1], b_size[1], &prop, 0));
+    CHECK_CU(cuMemCreate(&sfa_handles[i][1], sfa_size[1], &prop, 0));
+    CHECK_CU(cuMemCreate(&sfb_handles[i][1], sfb_size[1], &prop, 0));
+    CHECK_CU(cuMemCreate(&d_handles[i][1], d_size[1], &prop, 0));
+
+    // map physical memory
+    CHECK_CU(cuMemMap(a_dev_ptrs[i], a_size[0], 0, a_handles[i][0], 0));
+    CHECK_CU(cuMemMap(b_dev_ptrs[i], b_size[0], 0, b_handles[i][0], 0));
+    CHECK_CU(cuMemMap(sfa_dev_ptrs[i], sfa_size[0], 0, sfa_handles[i][0], 0));
+    CHECK_CU(cuMemMap(sfb_dev_ptrs[i], sfb_size[0], 0, sfb_handles[i][0], 0));
+    CHECK_CU(cuMemMap(d_dev_ptrs[i], d_size[0], 0, d_handles[i][0], 0));
+
+    CHECK_CU(cuMemMap(a_dev_ptrs[i] + a_size[0], a_size[1], 0, a_handles[i][1], 0));
+    CHECK_CU(cuMemMap(b_dev_ptrs[i] + b_size[0], b_size[1], 0, b_handles[i][1], 0));
+    CHECK_CU(cuMemMap(sfa_dev_ptrs[i] + sfa_size[0], sfa_size[1], 0, sfa_handles[i][1], 0));
+    CHECK_CU(cuMemMap(sfb_dev_ptrs[i] + sfb_size[0], sfb_size[1], 0, sfb_handles[i][1], 0));
+    CHECK_CU(cuMemMap(d_dev_ptrs[i] + d_size[0], d_size[1], 0, d_handles[i][1], 0));
+
+    // set access
+    CHECK_CU(cuMemSetAccess(a_dev_ptrs[i], a_size[0] + a_size[1], &access, 1));
+    CHECK_CU(cuMemSetAccess(b_dev_ptrs[i], b_size[0] + b_size[1], &access, 1));
+    CHECK_CU(cuMemSetAccess(sfa_dev_ptrs[i], sfa_size[0] + sfa_size[1], &access, 1));
+    CHECK_CU(cuMemSetAccess(sfb_dev_ptrs[i], sfb_size[0] + sfb_size[1], &access, 1));
+    CHECK_CU(cuMemSetAccess(d_dev_ptrs[i], d_size[0] + d_size[1], &access, 1));
+
+    // cast to typed pointers
+    a_ptrs[i] = reinterpret_cast<uint8_t*>(a_dev_ptrs[i]);
+    b_ptrs[i] = reinterpret_cast<uint8_t*>(b_dev_ptrs[i]);
+    sfa_ptrs[i] = reinterpret_cast<uint8_t*>(sfa_dev_ptrs[i]);
+    sfb_ptrs[i] = reinterpret_cast<uint8_t*>(sfb_dev_ptrs[i]);
+    d_ptrs[i] = reinterpret_cast<__nv_bfloat16*>(d_dev_ptrs[i]);
   }
   std::cout << "Allocated device memory" << std::endl;
 
@@ -787,6 +941,9 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
     util::fill_bytes(sfb_ptrs[i], size_sfb, seed + i * 100 + 3, 0x58, 0x7E);
 
     util::fill<__nv_bfloat16, util::FillMode::CONSTANT>(d_ptrs[i], size_d, 0.0f);
+
+    CHECK_CUDA(cudaMemcpy(b_ptrs[i] + b_size[0], b_ptrs[i], b_counts[1], cudaMemcpyDeviceToDevice));
+    CHECK_CUDA(cudaMemcpy(sfb_ptrs[i] + sfb_size[0], sfb_ptrs[i], sfb_counts[1] * sizeof(__nv_fp8_e4m3), cudaMemcpyDeviceToDevice));
   }
   CHECK_CUDA(cudaDeviceSynchronize());
   std::cout << "Initialized device memory" << std::endl;
@@ -795,21 +952,24 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   constexpr uint32_t BOX_WIDTH = CONFIG::LOAD_TMA_K >> 1;
   constexpr uint32_t B_BOX_HEIGHT = CONFIG::BN >> 1;
   std::vector<CUtensorMap> a_tmaps(buf_count);
-  std::vector<CUtensorMap> b_tmaps(buf_count);
+  std::vector<std::array<CUtensorMap, 2>> b_tmaps(buf_count);
   std::vector<CUtensorMap> sfa_tmaps(buf_count);
-  std::vector<CUtensorMap> sfb_tmaps(buf_count);
+  std::vector<std::array<CUtensorMap, 2>> sfb_tmaps(buf_count);
   for (size_t i = 0; i < buf_count; i++) {
     init_3d_tensor_map<CONFIG::BM, BOX_WIDTH, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&a_tmaps[i], a_ptrs[i], M, K >> 1);
-    init_3d_tensor_map<B_BOX_HEIGHT, BOX_WIDTH, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmaps[i], b_ptrs[i], N, K >> 1);
+    init_3d_tensor_map<B_BOX_HEIGHT, BOX_WIDTH, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmaps[i][0], b_ptrs[i], N, K >> 1);
+    init_3d_tensor_map<B_BOX_HEIGHT, BOX_WIDTH, CUtensorMapSwizzle::CU_TENSOR_MAP_SWIZZLE_128B>(&b_tmaps[i][1], b_ptrs[i] + b_size[0], N, K >> 1);
     init_sf_tensor_map<CONFIG>(&sfa_tmaps[i], sfa_ptrs[i], M, K);
-    init_sf_tensor_map<CONFIG>(&sfb_tmaps[i], sfb_ptrs[i], N, K);
+    init_sf_tensor_map<CONFIG>(&sfb_tmaps[i][0], sfb_ptrs[i], N, K);
+    init_sf_tensor_map<CONFIG>(&sfb_tmaps[i][1], sfb_ptrs[i] + sfb_size[0], N, K);
   }
 
   constexpr float alpha = (4.f / 2688.f) * (4.f / 2688.f);
 
-  std::vector<globals> g;
+  std::vector<std::array<globals, 2>> g;
   for (size_t i = 0; i < buf_count; i++) {
-    g.push_back(globals{a_tmaps[i], b_tmaps[i], sfa_tmaps[i], sfb_tmaps[i], d_ptrs[i], alpha, M, N, K, K / 64});
+    g.push_back({globals{a_tmaps[i], b_tmaps[i][0], sfa_tmaps[i], sfb_tmaps[i][0], d_ptrs[i], alpha, M, N, K, K / 64, task_rows[0], 0, clusters[0]},
+                 globals{a_tmaps[i], b_tmaps[i][1], sfa_tmaps[i], sfb_tmaps[i][1], d_ptrs[i], alpha, M, N, K, K / 64, task_rows[1], task_rows[0], clusters[1]}});
   }
 
   // set kernel attributes
@@ -827,22 +987,42 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   cudaGraphExec_t benchmark_exec;
 
   // create cuda events
-  cudaEvent_t start, stop;
+  cudaEvent_t start, stop, fork, join[2];
   CHECK_CUDA(cudaEventCreate(&start));
   CHECK_CUDA(cudaEventCreate(&stop));
+  CHECK_CUDA(cudaEventCreateWithFlags(&fork, cudaEventDisableTiming));
+  CHECK_CUDA(cudaEventCreateWithFlags(&join[0], cudaEventDisableTiming));
+  CHECK_CUDA(cudaEventCreateWithFlags(&join[1], cudaEventDisableTiming));
 
   // prepare kernel launch config
-  const size_t num_tasks = size_d / CONFIG::TASK_SIZE;
-  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
-  dim3 grid(num_clusters);
+  dim3 grids[2] = {dim3(clusters[0]), dim3(clusters[1])};
   dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+  util::LaunchConfig configs[2] = {
+    util::LaunchConfig(grids[0], block, CONFIG::SMEM_SIZE, streams[0], dim3(0, 0, 0), CLUSTER_SIZE, false),
+    util::LaunchConfig(grids[1], block, CONFIG::SMEM_SIZE, streams[1], dim3(0, 0, 0), CLUSTER_SIZE, false)
+  };
 
   // capture warmup graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (size_t i = 0; i < WARMUP_ITERS; i++) {
-    size_t idx = i % buf_count;
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
+    // fork main stream
+    CHECK_CUDA(cudaEventRecord(fork, stream));
+
+    // wait for main stream fork on die streams
+    CHECK_CUDA(cudaStreamWaitEvent(streams[0], fork, 0));
+    CHECK_CUDA(cudaStreamWaitEvent(streams[1], fork, 0));
+
+    // launch kernel on die streams
+    CHECK_CUDA(cudaLaunchKernelEx(configs[0], kernel<CONFIG>, g[i % buf_count][0]));
+    CHECK_CUDA(cudaLaunchKernelEx(configs[1], kernel<CONFIG>, g[i % buf_count][1]));
+
+    // join die streams
+    CHECK_CUDA(cudaEventRecord(join[0], streams[0]));
+    CHECK_CUDA(cudaEventRecord(join[1], streams[1]));
+
+    // wait for die streams join on main stream
+    CHECK_CUDA(cudaStreamWaitEvent(stream, join[0], 0));
+    CHECK_CUDA(cudaStreamWaitEvent(stream, join[1], 0));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &warmup_graph));
   CHECK_CUDA(cudaGraphInstantiate(&warmup_exec, warmup_graph, 0));
@@ -850,8 +1030,24 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   // capture benchmark graph
   CHECK_CUDA(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
   for (size_t i = 0; i < BENCHMARK_ITERS; i++) {
-    size_t idx = i % buf_count;
-    CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g[idx]));
+    // fork main stream
+    CHECK_CUDA(cudaEventRecord(fork, stream));
+
+    // wait for main stream fork on die streams
+    CHECK_CUDA(cudaStreamWaitEvent(streams[0], fork, 0));
+    CHECK_CUDA(cudaStreamWaitEvent(streams[1], fork, 0));
+
+    // launch kernel on die streams
+    CHECK_CUDA(cudaLaunchKernelEx(configs[0], kernel<CONFIG>, g[i % buf_count][0]));
+    CHECK_CUDA(cudaLaunchKernelEx(configs[1], kernel<CONFIG>, g[i % buf_count][1]));
+
+    // join die streams
+    CHECK_CUDA(cudaEventRecord(join[0], streams[0]));
+    CHECK_CUDA(cudaEventRecord(join[1], streams[1]));
+
+    // wait for die streams join on main stream
+    CHECK_CUDA(cudaStreamWaitEvent(stream, join[0], 0));
+    CHECK_CUDA(cudaStreamWaitEvent(stream, join[1], 0));
   }
   CHECK_CUDA(cudaStreamEndCapture(stream, &benchmark_graph));
   CHECK_CUDA(cudaGraphInstantiate(&benchmark_exec, benchmark_graph, 0));
@@ -892,28 +1088,56 @@ __host__ void benchmark(uint32_t M, uint32_t N, uint32_t K) {
   // clean up
   CHECK_CUDA(cudaEventDestroy(start));
   CHECK_CUDA(cudaEventDestroy(stop));
+  CHECK_CUDA(cudaEventDestroy(fork));
+  CHECK_CUDA(cudaEventDestroy(join[0]));
+  CHECK_CUDA(cudaEventDestroy(join[1]));
   CHECK_CUDA(cudaGraphExecDestroy(warmup_exec));
   CHECK_CUDA(cudaGraphExecDestroy(benchmark_exec));
   CHECK_CUDA(cudaGraphDestroy(warmup_graph));
   CHECK_CUDA(cudaGraphDestroy(benchmark_graph));
   CHECK_CUDA(cudaStreamDestroy(stream));
+  CHECK_CU(cuStreamDestroy(cu_streams[0]));
+  CHECK_CU(cuStreamDestroy(cu_streams[1]));
+  CHECK_CU(cuGreenCtxDestroy(ctx[0]));
+  CHECK_CU(cuGreenCtxDestroy(ctx[1]));
   for (size_t i = 0; i < buf_count; i++) {
-    CHECK_CUDA(cudaFree(a_ptrs[i]));
-    CHECK_CUDA(cudaFree(b_ptrs[i]));
-    CHECK_CUDA(cudaFree(sfa_ptrs[i]));
-    CHECK_CUDA(cudaFree(sfb_ptrs[i]));
-    CHECK_CUDA(cudaFree(d_ptrs[i]));
+    // unmap physical memory
+    CHECK_CU(cuMemUnmap(a_dev_ptrs[i], a_size[0] + a_size[1]));
+    CHECK_CU(cuMemUnmap(b_dev_ptrs[i], b_size[0] + b_size[1]));
+    CHECK_CU(cuMemUnmap(sfa_dev_ptrs[i], sfa_size[0] + sfa_size[1]));
+    CHECK_CU(cuMemUnmap(sfb_dev_ptrs[i], sfb_size[0] + sfb_size[1]));
+    CHECK_CU(cuMemUnmap(d_dev_ptrs[i], d_size[0] + d_size[1]));
+
+    // release physical memory allocations
+    CHECK_CU(cuMemRelease(a_handles[i][0]));
+    CHECK_CU(cuMemRelease(b_handles[i][0]));
+    CHECK_CU(cuMemRelease(sfa_handles[i][0]));
+    CHECK_CU(cuMemRelease(sfb_handles[i][0]));
+    CHECK_CU(cuMemRelease(d_handles[i][0]));
+
+    CHECK_CU(cuMemRelease(a_handles[i][1]));
+    CHECK_CU(cuMemRelease(b_handles[i][1]));
+    CHECK_CU(cuMemRelease(sfa_handles[i][1]));
+    CHECK_CU(cuMemRelease(sfb_handles[i][1]));
+    CHECK_CU(cuMemRelease(d_handles[i][1]));
+
+    // free virtual address ranges
+    CHECK_CU(cuMemAddressFree(a_dev_ptrs[i], a_size[0] + a_size[1]));
+    CHECK_CU(cuMemAddressFree(b_dev_ptrs[i], b_size[0] + b_size[1]));
+    CHECK_CU(cuMemAddressFree(sfa_dev_ptrs[i], sfa_size[0] + sfa_size[1]));
+    CHECK_CU(cuMemAddressFree(sfb_dev_ptrs[i], sfb_size[0] + sfb_size[1]));
+    CHECK_CU(cuMemAddressFree(d_dev_ptrs[i], d_size[0] + d_size[1]));
   }
 }
 
 __host__
 int main() {
   // config<TASK_MODE, GROUP_SIZE, LOAD_PIPE_DEPTH>
-  // benchmark<config<0, 0, 5>, 12000, 6000>(2048, 2048, 2048);
-  // benchmark<config<0, 0, 5>, 12000, 6000>(4096, 4096, 4096);
-  benchmark<config<0, 0, 5>, 12000, 6000>(8192, 8192, 8192);
-  // benchmark<config<2, 16, 4>, 1600, 800>(16384, 16384, 16384);
-  // benchmark<config<2, 16, 4>, 200, 100>(32768, 32768, 32768);
+  benchmark<config<0, 0, 5>, 12000, 6000>(2048, 2048, 2048);
+  benchmark<config<0, 0, 5>, 12000, 6000>(4096, 4096, 4096);
+  benchmark<config<1, 4, 5>, 12000, 6000>(8192, 8192, 8192);
+  benchmark<config<2, 16, 4>, 1600, 800>(16384, 16384, 16384);
+  benchmark<config<2, 8, 4>, 200, 100>(32768, 32768, 32768);
 }
 
 #else
@@ -926,6 +1150,45 @@ __host__ void test(uint8_t* a_ptr, uint8_t* b_ptr, uint8_t* sfa_ptr, uint8_t* sf
   assert(M % (2 * CONFIG::BM) == 0);
   assert(N % CONFIG::BN == 0);
   assert(K % CONFIG::BK == 0);
+
+  // device and SM pool handles
+  CUdevice dev;
+  CHECK_CU(cuDeviceGet(&dev, 0));
+  CUdevResource sms;
+  CHECK_CU(cuDeviceGetDevResource(dev, &sms, CU_DEV_RESOURCE_TYPE_SM));
+
+  // split SM pool into per-die groups
+  CU_DEV_SM_RESOURCE_GROUP_PARAMS params[2] = {};
+  params[0].coscheduledSmCount = CLUSTER_SIZE;
+  params[0].flags = CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_ID | CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_SUPPLEMENTAL_SMS;
+  params[0].localityDomainId = 0;
+  params[1].coscheduledSmCount = CLUSTER_SIZE;
+  params[1].flags = CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_ID | CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_SUPPLEMENTAL_SMS;
+  params[1].localityDomainId = 1;
+  CHECK_CU(cuDevSmResourceSplit(nullptr, 2, &sms, nullptr, 0, params));
+  CUdevResource die_sms[2];
+  CHECK_CU(cuDevSmResourceSplit(die_sms, 2, &sms, nullptr, 0, params));
+
+  // create per-die streams
+  CUdevResourceDesc desc[2] = {};
+  CHECK_CU(cuDevResourceGenerateDesc(&desc[0], &die_sms[0], 1));
+  CHECK_CU(cuDevResourceGenerateDesc(&desc[1], &die_sms[1], 1));
+
+  CUgreenCtx ctx[2] = {};
+  CHECK_CU(cuGreenCtxCreate(&ctx[0], desc[0], dev, CU_GREEN_CTX_DEFAULT_STREAM));
+  CHECK_CU(cuGreenCtxCreate(&ctx[1], desc[1], dev, CU_GREEN_CTX_DEFAULT_STREAM));
+
+  CUstream cu_streams[2] = {};
+  CHECK_CU(cuGreenCtxStreamCreate(&cu_streams[0], ctx[0], CU_STREAM_NON_BLOCKING, 0));
+  CHECK_CU(cuGreenCtxStreamCreate(&cu_streams[1], ctx[1], CU_STREAM_NON_BLOCKING, 0));
+
+  cudaStream_t streams[2] = {};
+  streams[0] = reinterpret_cast<cudaStream_t>(cu_streams[0]);
+  streams[1] = reinterpret_cast<cudaStream_t>(cu_streams[1]);
+
+  // calculate task row split
+  const uint32_t clusters[2] = {die_sms[0].sm.smCount / CLUSTER_SIZE, die_sms[1].sm.smCount / CLUSTER_SIZE};
+  const auto task_rows = task_row_split(M / (2 * CONFIG::BM), N / CONFIG::BN, clusters);
 
   // prepare kernel inputs
   constexpr uint32_t BOX_WIDTH = CONFIG::LOAD_TMA_K >> 1;
@@ -943,23 +1206,57 @@ __host__ void test(uint8_t* a_ptr, uint8_t* b_ptr, uint8_t* sfa_ptr, uint8_t* sf
   CUtensorMap sfb_tmap;
   init_sf_tensor_map<CONFIG>(&sfb_tmap, sfb_ptr, N, K);
 
-  globals g{a_tmap, b_tmap, sfa_tmap, sfb_tmap, d_ptr, alpha, M, N, K, K / 64};
+  globals g[2] = {globals{a_tmap, b_tmap, sfa_tmap, sfb_tmap, d_ptr, alpha, M, N, K, K / 64, task_rows[0], 0, clusters[0]},
+                  globals{a_tmap, b_tmap, sfa_tmap, sfb_tmap, d_ptr, alpha, M, N, K, K / 64, task_rows[1], task_rows[0], clusters[1]}};
 
   // set kernel attributes
   constexpr int smem_size = CONFIG::SMEM_SIZE;
   CHECK_CUDA(cudaFuncSetAttribute(kernel<CONFIG>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size));
 
-  // prepare kernel launch config
-  const size_t num_tasks = (size_t(M) * N) / CONFIG::TASK_SIZE;
-  const uint32_t num_clusters = std::min(uint32_t(num_tasks), NUM_CLUSTERS);
-  dim3 grid(num_clusters);
-  dim3 block(CTA_SIZE);
-  util::LaunchConfig launch_config(grid, block, smem_size, stream, CLUSTER_SIZE, CLUSTER_SIZE);
+  // create cuda events
+  cudaEvent_t fork, join[2];
+  CHECK_CUDA(cudaEventCreateWithFlags(&fork, cudaEventDisableTiming));
+  CHECK_CUDA(cudaEventCreateWithFlags(&join[0], cudaEventDisableTiming));
+  CHECK_CUDA(cudaEventCreateWithFlags(&join[1], cudaEventDisableTiming));
 
-  // launch kernel
-  CHECK_CUDA(cudaLaunchKernelEx(launch_config, kernel<CONFIG>, g));
+  // prepare kernel launch config
+  dim3 grids[2] = {dim3(clusters[0]), dim3(clusters[1])};
+  dim3 block(CTA_SIZE);
+  util::LaunchConfig configs[2] = {
+    util::LaunchConfig(grids[0], block, CONFIG::SMEM_SIZE, streams[0], dim3(0, 0, 0), CLUSTER_SIZE, false),
+    util::LaunchConfig(grids[1], block, CONFIG::SMEM_SIZE, streams[1], dim3(0, 0, 0), CLUSTER_SIZE, false)
+  };
+
+  // fork main stream
+  CHECK_CUDA(cudaEventRecord(fork, stream));
+
+  // wait for main stream fork on die streams
+  CHECK_CUDA(cudaStreamWaitEvent(streams[0], fork, 0));
+  CHECK_CUDA(cudaStreamWaitEvent(streams[1], fork, 0));
+
+  // launch kernel on die streams
+  CHECK_CUDA(cudaLaunchKernelEx(configs[0], kernel<CONFIG>, g[0]));
+  CHECK_CUDA(cudaLaunchKernelEx(configs[1], kernel<CONFIG>, g[1]));
+
+  // join die streams
+  CHECK_CUDA(cudaEventRecord(join[0], streams[0]));
+  CHECK_CUDA(cudaEventRecord(join[1], streams[1]));
+
+  // wait for die streams join on main stream
+  CHECK_CUDA(cudaStreamWaitEvent(stream, join[0], 0));
+  CHECK_CUDA(cudaStreamWaitEvent(stream, join[1], 0));
+
   CHECK_CUDA(cudaGetLastError());
   CHECK_CUDA(cudaStreamSynchronize(stream));
+
+  // clean up
+  CHECK_CUDA(cudaEventDestroy(fork));
+  CHECK_CUDA(cudaEventDestroy(join[0]));
+  CHECK_CUDA(cudaEventDestroy(join[1]));
+  CHECK_CU(cuStreamDestroy(cu_streams[0]));
+  CHECK_CU(cuStreamDestroy(cu_streams[1]));
+  CHECK_CU(cuGreenCtxDestroy(ctx[0]));
+  CHECK_CU(cuGreenCtxDestroy(ctx[1]));
 }
 
 __host__

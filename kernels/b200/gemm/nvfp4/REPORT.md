@@ -12,7 +12,7 @@ Given $A$ and $B$, this kernel computes $D = A @ B$.
 ## Benchmark
 ![benchmark](docs/BENCH.png)
 
-This kernel achieves $0.946\times$ cuBLAS throughput across square shapes. $0.845\times$ on $M = N = K = 2048$, $0.949\times$ on $M = N = K = 4096$, $0.994\times$ on $M = N = K = 8192$, $0.979\times$ on $M = N = K = 16384$, and $0.964\times$ on $M = N = K = 32768$.
+This kernel achieves $0.951\times$ cuBLAS throughput across square shapes. $0.816\times$ on $M = N = K = 2048$, $0.982\times$ on $M = N = K = 4096$, $0.989\times$ on $M = N = K = 8192$, $0.994\times$ on $M = N = K = 16384$, and $0.985\times$ on $M = N = K = 32768$.
 
 Each per-shape benchmark is the average throughput of $10 \text{ independent runs}$.
 
@@ -22,7 +22,7 @@ Raw benchmark results (including per-run throughput, average runtime, average SM
 
 Raw sample results (including per-run SM clock, power draw, temperature, and throttle events) are available [here](docs/SAMPLE.md).
 
-All benchmarks were run on modal B200s via `make bench`. We use cuda version 13.2.0.
+All benchmarks were run on modal B200s via `make bench`. We use cuda version 13.5.1.
 
 ## Test
 ### Random Inputs
