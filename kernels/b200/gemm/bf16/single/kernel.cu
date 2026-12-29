@@ -235,9 +235,6 @@ __global__ void kernel(const __grid_constant__ globals g) {
 
     // guarantee mbarrier init visible to rest of threads in cluster via generic proxy
     asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
-
-    // guarantee mbarrier init visible to async proxy in cluster
-    asm volatile("fence.proxy.async.shared::cluster;\n" ::: "memory");
   } else if (warp_id == 4) {
     // allocate tmem
     const uint32_t tmem_base_addr = static_cast<uint32_t>(__cvta_generic_to_shared(&__tmem_base_addr));
